@@ -445,6 +445,9 @@ describe("official Code chrome leftover locks (cd5a / c119)", () => {
     expect(chromeMessages).toContain("BFX5sgeN+B");
     expect(readFileSync(path.join(here, "../OfficialCodeMarkdown.tsx"), "utf8")).toContain("cancelInTerminal");
     expect(readFileSync(path.join(here, "../OfficialCodeMarkdown.tsx"), "utf8")).toContain("useOfficialInlineRunForFence");
+    expect(readFileSync(path.join(here, "../OfficialCodeMarkdown.tsx"), "utf8")).toContain("epitaxy-codeblock");
+    expect(readFileSync(path.join(here, "../OfficialCodeMarkdown.tsx"), "utf8")).toContain("min-w-[min(100%,318px)]");
+    expect(readFileSync(path.join(here, "../OfficialCodeMarkdown.tsx"), "utf8")).toContain("epitaxy-fence");
     expect(readSrc("officialEpitaxyShellRunStore.ts")).toContain("OFFICIAL_IDLE_INLINE_RUN");
     expect(readSrc("officialEpitaxyShellRunStore.ts")).not.toContain("return { error: null, output: null, running: false };");
     expect(readSrc("OfficialShellPtyPane.tsx")).toContain("appendInlineOutput");

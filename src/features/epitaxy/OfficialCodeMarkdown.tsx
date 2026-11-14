@@ -108,6 +108,10 @@ const OFFICIAL_MD_LANG_ALIAS: Record<string, string> = {
 
 /** Official rb inline code ring. */
 const OFFICIAL_INLINE_CODE_CLASS = "rounded-[4px] outline-none hide-focus-ring ring-focus";
+/** Official c19 `ya` on fence Play / Copy — keep composer from stealing the click. */
+function officialFenceActionMouseDown(event: { preventDefault: () => void }) {
+  event.preventDefault();
+}
 /** Official cb link class. */
 const OFFICIAL_MD_LINK_CLASS =
   "text-[var(--accent)] hover:underline underline-offset-[1px] outline-none hide-focus-ring ring-focus rounded-r2";
@@ -670,45 +674,50 @@ export function OfficialAssistantCodeFence({ language, text }: { language?: stri
     && (OFFICIAL_SHELL_LANGS.has((language ?? "").toLowerCase()) || bangShell)
     && !/[\r\n]/.test(withoutBang);
   const lang = resolveMarkdownLang(language);
-  // Official padding: extra right when run button present.
-  const rightPad = canRunShell
-    ? "calc(var(--h3)*2 + var(--p2) + var(--p3)*2)"
-    : "calc(var(--h3) + var(--p3)*2)";
-  // Official ab: cacheKey undefined while streaming (Jv); else `${lang}:${sb(text)}:${text.length}`.
-  const cacheKey = isStreaming ? undefined : `${lang}:${hashCodeCacheKey(text)}:${text.length}`;
+  // Official c19 `_g(1 + run + hiddenChars)` then padding-end `calc(K + 1ch)`.
+  const actionCount = 1 + (canRunShell ? 1 : 0);
+  const gutter = `calc(var(--cds-h-control)*${actionCount} + 3px*${actionCount - 1} + var(--cds-pad-xs)*3 + 2px)`;
+  const cacheKey = isStreaming ? undefined : `${lang}:${hashCodeCacheKey(trimmed)}:${trimmed.length}`;
   const file = useMemo<FileContents>(() => ({
     name: "code",
-    // Official contents = raw text (no ensureTrailingNewline in residual paint path).
-    contents: text,
+    contents: trimmed,
     lang: lang as FileContents["lang"],
     ...(cacheKey ? { cacheKey } : {}),
-  }), [cacheKey, lang, text]);
+  }), [cacheKey, lang, trimmed]);
   const options = useMemo(() => ({
     theme,
     disableFileHeader: true,
     disableLineNumbers: true,
     overflow: "wrap" as const,
-    unsafeCSS: `[data-file] { padding: var(--p6) ${rightPad} var(--p6) var(--p8); } [data-line]:hover { background: transparent; }`,
-    // Product paint assist (not c119 ab) — keep for local Pierre token fidelity.
+    // Official c19 `nt`: pad.md / 10px+1ch, Xs liga, data-code clip+contain, line 1lh.
+    unsafeCSS: `[data-file] { padding: var(--cds-pad-md) calc(${gutter} + 1ch) var(--cds-pad-md) calc(10px + 1ch); letter-spacing: calc(round(up, 1ch, 1px / 64) - 1ch); font-feature-settings: "liga", "clig", "calt"; } [data-code] { padding-block: 0; overflow: clip; contain: content; scrollbar-gutter: auto; } [data-line] { min-height: 1lh; padding-inline: 0; line-height: var(--cds-leading-code); } [data-line]:hover { background: transparent; }`,
     onPostRender: pierreTokenPaintOnPostRender,
-  }), [rightPad, theme]);
+  }), [gutter, theme]);
 
   const showInline = Boolean(strippedOutput || inline.error);
+  const widthClass = showInline ? "w-full" : "w-fit min-w-[min(100%,318px)]";
+  const actionOffset = isSingleLine
+    ? "mt-[calc(var(--cds-pad-md)+var(--cds-leading-code)/2-var(--cds-h-control)/2)]"
+    : "mt-1.25";
   return (
-    <div className={`relative max-w-full ${showInline ? "w-full" : "w-fit"}`} data-official-source="cd5a31703-B4nKQMBN.js:ab">
+    <div className={`epitaxy-codeblock relative max-w-full ${widthClass}`} data-official-source="c19e90103-CvUj-0ZH.js:Bg">
       <div className="relative">
-        <div className="epitaxy-diff rounded-r6 overflow-clip">
+        <div className="epitaxy-diff epitaxy-fence rounded-lg overflow-clip">
           {workerPool ? (
             <File file={file} options={options} />
           ) : (
-            <pre className="m-0 p-[var(--p6)] pr-[var(--p12)] pl-[var(--p8)] text-code whitespace-pre-wrap break-all bg-t1">
+            <pre
+              className="m-0 text-code whitespace-pre-wrap break-words epitaxy-code-card"
+              style={{
+                padding: `var(--cds-pad-md) calc(${gutter} + 1ch) var(--cds-pad-md) calc(10px + 1ch)`,
+              }}
+            >
               <code className={language ? `language-${language}` : undefined}>{text}</code>
             </pre>
           )}
         </div>
-        <div
-          className={`absolute right-[var(--p4)] flex gap-[var(--p2)] ${isSingleLine ? "top-1/2 -translate-y-1/2" : "top-[var(--p4)]"}`}
-        >
+        <div className="pointer-events-none absolute inset-y-0 right-1.75 flex items-start overflow-y-clip pb-0.5">
+          <div className={`pointer-events-auto sticky flex gap-0.75 ${actionOffset}`}>
           {canRunShell ? (
             inline.running ? (
               <OfficialButton
@@ -724,32 +733,36 @@ export function OfficialAssistantCodeFence({ language, text }: { language?: stri
                   </span>
                 }
                 onClick={() => actions?.cancelInTerminal?.()}
-                size="small"
+                onMouseDown={officialFenceActionMouseDown}
+                size="base"
                 tooltip={chrome.runningClickToCancel}
-                variant="uncontained"
+                variant="ghost"
               />
             ) : (
               <OfficialButton
                 ariaLabel={chrome.runInTerminal}
                 icon="Play"
                 onClick={() => actions?.runInTerminal?.(withoutBang, runId)}
-                size="small"
-                variant="uncontained"
+                onMouseDown={officialFenceActionMouseDown}
+                size="base"
+                variant="ghost"
               />
             )
           ) : null}
           <OfficialButton
             ariaLabel={copied ? chrome.copied : chrome.copyCode}
-            icon={copied ? "CheckSelection" : "CopySquareBehind"}
+            icon={copied ? "Check" : "Copy"}
             onClick={() => {
               void navigator.clipboard?.writeText(text).then(() => {
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 1200);
               }).catch(() => undefined);
             }}
-            size="small"
-            variant="uncontained"
+            onMouseDown={officialFenceActionMouseDown}
+            size="base"
+            variant="ghost"
           />
+          </div>
         </div>
       </div>
       {showInline ? (
