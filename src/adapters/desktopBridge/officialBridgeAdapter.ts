@@ -16,6 +16,7 @@ import type {
   DesktopPreferences,
   DiffFileContentResult,
   DirectMcpServerStatus,
+  EngineSurfaceBridge,
   OfficialGitDiffComparison,
   GitCommandResult,
   GetSupportedCommandsRequest,
@@ -23,12 +24,16 @@ import type {
   LocalSessionsBridge,
   LocalFileEntry,
   LocalFileReadResult,
+  ProjectFileListIfChangedResult,
+  ProjectFileListResult,
   ScheduledTaskSummary,
   ShellPtyEvent,
   ShellPtyStartResult,
   SessionSummary,
   SlashCommand,
   StartSessionInput,
+  TelemetryBridge,
+  WindowManagerBridge,
   WorkspaceTrustResult,
   WorkspaceContext,
   WorkspaceSshConfig,
@@ -347,6 +352,11 @@ export type RawClaudeWebBridge = {
     listProjectFiles?: (query?: string) => Promise<unknown>;
     searchFileContents?: (query: string, limit?: number) => Promise<unknown>;
     setFocusedCwd?: (cwd: string | null) => Promise<unknown>;
+    getProjectFileList?: (cwd?: string) => Promise<unknown>;
+    getProjectFileListIfChanged?: (knownVersion: string | number, cwd?: string) => Promise<unknown>;
+    searchFileContentsWithOptions?: (query: string, options?: Record<string, unknown>) => Promise<unknown>;
+    setFocusedSshTarget?: (target: Record<string, unknown> | null) => Promise<unknown>;
+    hideFindInPageOverlay?: () => Promise<unknown>;
   };
   /** Official lr — FramebufferPreview for YR Screen / AN pane. */
   FramebufferPreview?: {
@@ -369,6 +379,11 @@ export type RawClaudeWebBridge = {
     getAlwaysOnTop?: () => Promise<unknown>;
     openPopout?: (entry: unknown) => Promise<unknown>;
     setAlwaysOnTop?: (on: boolean) => Promise<unknown>;
+    show?: () => Promise<unknown>;
+    setModalScrimActive?: (active: boolean) => Promise<unknown>;
+    reportModalScrim?: (id: string, active: boolean) => Promise<unknown>;
+    reportFrameLayout?: (layout: Record<string, unknown>) => Promise<unknown>;
+    reportSidebarPlaceholder?: (state: Record<string, unknown>) => Promise<unknown>;
   };
   BrowserNavigation?: {
     goBack?: () => Promise<unknown>;
@@ -454,6 +469,49 @@ export type RawClaudeSettingsBridge = {
   };
 };
 
+export type RawWindowManagerBridge = {
+  registerWindow?: (...args: unknown[]) => Promise<unknown>;
+  unregisterWindow?: (windowId: string) => Promise<unknown>;
+  updateWindow?: (windowId: string, patch: Record<string, unknown>) => Promise<unknown>;
+  destroyWindow?: (windowId: string) => Promise<unknown>;
+  windowAction?: (windowId: string, action: string, payload?: unknown) => Promise<unknown>;
+  getWindowState?: (windowId?: string) => Promise<unknown>;
+  windowEvent?: RawEventSubscription;
+  onWindowEvent?: RawEventSubscription;
+};
+
+export type RawElectronWindowBridge = {
+  WindowManager?: RawWindowManagerBridge;
+};
+
+export type RawEngineSurfaceBridge = {
+  isAvailable?: () => boolean;
+  uiRender?: (...args: unknown[]) => Promise<unknown>;
+  uiPress?: (...args: unknown[]) => Promise<unknown>;
+  uiInput?: (...args: unknown[]) => Promise<unknown>;
+  uiSelect?: (...args: unknown[]) => Promise<unknown>;
+  uiPromptEdit?: (...args: unknown[]) => Promise<unknown>;
+};
+
+export type RawClaudeEngineSurfaceBridge = {
+  EngineSurface?: RawEngineSurfaceBridge;
+};
+
+export type RawClaudeTelemetryBridge = {
+  reportRendererMemory?: (...args: unknown[]) => Promise<unknown> | unknown;
+  reportPrintCall?: (...args: unknown[]) => Promise<unknown> | unknown;
+  Telemetry?: {
+    reportRendererMemory?: (...args: unknown[]) => Promise<unknown> | unknown;
+    reportPrintCall?: (...args: unknown[]) => Promise<unknown> | unknown;
+  };
+};
+
+export type RawOfficialExtraNamespaces = {
+  electronWindow?: RawElectronWindowBridge;
+  engineSurface?: RawClaudeEngineSurfaceBridge;
+  telemetry?: RawClaudeTelemetryBridge;
+};
+
 const emptyWorkspace: WorkspaceContext = {
   mode: "local",
   projectName: "local",
@@ -461,11 +519,28 @@ const emptyWorkspace: WorkspaceContext = {
   hasWorktree: false,
 };
 
+function resolveExtraNamespaces(extra?: RawOfficialExtraNamespaces): RawOfficialExtraNamespaces {
+  if (extra !== undefined) return extra;
+  if (typeof window === "undefined") return {};
+  const win = window as unknown as {
+    electron_window?: RawElectronWindowBridge;
+    "claude.engineSurface"?: RawClaudeEngineSurfaceBridge;
+    "claude.telemetry"?: RawClaudeTelemetryBridge;
+  };
+  return {
+    electronWindow: win.electron_window,
+    engineSurface: win["claude.engineSurface"],
+    telemetry: win["claude.telemetry"],
+  };
+}
+
 export function createDesktopBridgeFromOfficialNamespaces(
   web: RawClaudeWebBridge,
   settings?: RawClaudeSettingsBridge,
   officeAddin?: RawClaudeOfficeAddinBridge,
+  extra?: RawOfficialExtraNamespaces,
 ): DesktopBridge {
+  const namespaces = resolveExtraNamespaces(extra);
   return {
     LocalSessions: createLocalSessionsBridge(web.LocalSessions, "code"),
     LocalAgentModeSessions: createCoworkSessionsBridge(web.LocalAgentModeSessions),
@@ -584,6 +659,21 @@ export function createDesktopBridgeFromOfficialNamespaces(
         return asStrictBoolean(await web.WindowControl?.setAlwaysOnTop?.(on));
       },
       getAlwaysOnTop: async () => asStrictBoolean(await web.WindowControl?.getAlwaysOnTop?.()),
+      show: async () => {
+        await web.WindowControl?.show?.();
+      },
+      setModalScrimActive: async (active) => {
+        await web.WindowControl?.setModalScrimActive?.(active);
+      },
+      reportModalScrim: async (id, active) => {
+        await web.WindowControl?.reportModalScrim?.(id, active);
+      },
+      reportFrameLayout: async (layout) => {
+        await web.WindowControl?.reportFrameLayout?.(layout);
+      },
+      reportSidebarPlaceholder: async (state) => {
+        await web.WindowControl?.reportSidebarPlaceholder?.(state);
+      },
       // Strict true-check: Boolean(object) would wrongly kill traffic-light spacer (qWt).
       getFullscreen: async () => asStrictBoolean(await web.WindowState?.getFullscreen?.()),
       getZoomFactor: async () => {
@@ -613,11 +703,101 @@ export function createDesktopBridgeFromOfficialNamespaces(
         });
       },
     },
+    WindowManager: createWindowManagerBridge(namespaces.electronWindow?.WindowManager),
+    EngineSurface: createEngineSurfaceBridge(namespaces.engineSurface?.EngineSurface),
+    Telemetry: createTelemetryBridge(namespaces.telemetry),
   };
+}
+
+export function createOfficialDesktopBridge(
+  web: RawClaudeWebBridge,
+  settings?: RawClaudeSettingsBridge,
+  officeAddin?: RawClaudeOfficeAddinBridge,
+  extra?: RawOfficialExtraNamespaces,
+): DesktopBridge {
+  return createDesktopBridgeFromOfficialNamespaces(web, settings, officeAddin, extra);
 }
 
 function asStrictBoolean(value: unknown): boolean {
   return value === true;
+}
+
+function createWindowManagerBridge(raw: RawWindowManagerBridge | undefined): WindowManagerBridge {
+  return {
+    registerWindow: async (idOrConfig, options) => {
+      if (options !== undefined) {
+        return await raw?.registerWindow?.(idOrConfig, options);
+      }
+      return await raw?.registerWindow?.(idOrConfig);
+    },
+    unregisterWindow: async (windowId) => {
+      await raw?.unregisterWindow?.(windowId);
+    },
+    updateWindow: async (windowId, patch) => {
+      return await raw?.updateWindow?.(windowId, patch);
+    },
+    destroyWindow: async (windowId) => {
+      await raw?.destroyWindow?.(windowId);
+    },
+    windowAction: async (windowId, action, payload) => {
+      if (payload !== undefined) {
+        return await raw?.windowAction?.(windowId, action, payload);
+      }
+      return await raw?.windowAction?.(windowId, action);
+    },
+    getWindowState: async (windowId) => {
+      const result = windowId !== undefined
+        ? await raw?.getWindowState?.(windowId).catch(() => null)
+        : await raw?.getWindowState?.().catch(() => null);
+      if (typeof result === "object" && result !== null && !Array.isArray(result)) {
+        return result as Record<string, unknown>;
+      }
+      return null;
+    },
+    onWindowEvent: (listener) => {
+      const subscribe = raw?.onWindowEvent ?? raw?.windowEvent;
+      if (!subscribe) return () => undefined;
+      return subscribe((event) => {
+        listener(event);
+      });
+    },
+  };
+}
+
+function createEngineSurfaceBridge(raw: RawEngineSurfaceBridge | undefined): EngineSurfaceBridge {
+  return {
+    isAvailable: () => {
+      if (!raw) return false;
+      if (typeof raw.isAvailable === "function") {
+        return raw.isAvailable() === true;
+      }
+      return (
+        typeof raw.uiRender === "function"
+        || typeof raw.uiPress === "function"
+        || typeof raw.uiInput === "function"
+        || typeof raw.uiSelect === "function"
+        || typeof raw.uiPromptEdit === "function"
+      );
+    },
+    uiRender: async (...args) => await raw?.uiRender?.(...args),
+    uiPress: async (...args) => await raw?.uiPress?.(...args),
+    uiInput: async (...args) => await raw?.uiInput?.(...args),
+    uiSelect: async (...args) => await raw?.uiSelect?.(...args),
+    uiPromptEdit: async (...args) => await raw?.uiPromptEdit?.(...args),
+  };
+}
+
+function createTelemetryBridge(raw: RawClaudeTelemetryBridge | undefined): TelemetryBridge {
+  return {
+    reportRendererMemory: async (...args) => {
+      const fn = raw?.reportRendererMemory ?? raw?.Telemetry?.reportRendererMemory;
+      await fn?.(...args);
+    },
+    reportPrintCall: async (...args) => {
+      const fn = raw?.reportPrintCall ?? raw?.Telemetry?.reportPrintCall;
+      await fn?.(...args);
+    },
+  };
 }
 
 function createLocalSessionEnvironmentBridge(raw: RawLocalSessionEnvironmentBridge | undefined): DesktopBridge["LocalSessionEnvironment"] {
@@ -684,6 +864,46 @@ function createResourcesBridge(raw: RawClaudeWebBridge["Resources"] | undefined)
       });
     },
     setFocusedCwd: async (cwd) => raw.setFocusedCwd?.(cwd),
+    getProjectFileList: async (cwd): Promise<ProjectFileListResult> => {
+      const result = cwd !== undefined
+        ? await raw.getProjectFileList?.(cwd).catch(() => null)
+        : await raw.getProjectFileList?.().catch(() => null);
+      if (Array.isArray(result)) {
+        return { version: 0, paths: normalizeStringArray(result) };
+      }
+      const record = asRecord(result);
+      return {
+        version: normalizeProjectFileListVersion(record.version) ?? 0,
+        paths: normalizeProjectFilePaths(record.paths),
+      };
+    },
+    getProjectFileListIfChanged: async (knownVersion, cwd): Promise<ProjectFileListIfChangedResult> => {
+      const result = cwd !== undefined
+        ? await raw.getProjectFileListIfChanged?.(knownVersion, cwd).catch(() => null)
+        : await raw.getProjectFileListIfChanged?.(knownVersion).catch(() => null);
+      if (typeof result !== "object" || result === null || Array.isArray(result)) {
+        return { changed: false, version: knownVersion };
+      }
+      const record = result as Record<string, unknown>;
+      const changed = record.changed === true;
+      const version = normalizeProjectFileListVersion(record.version) ?? knownVersion;
+      if (Array.isArray(record.paths) || typeof record.paths === "string") {
+        return { changed, version, paths: normalizeProjectFilePaths(record.paths) };
+      }
+      return { changed, version };
+    },
+    searchFileContentsWithOptions: async (query, options) => {
+      const result = options !== undefined
+        ? await raw.searchFileContentsWithOptions?.(query, options).catch(() => [])
+        : await raw.searchFileContentsWithOptions?.(query).catch(() => []);
+      return Array.isArray(result) ? result : [];
+    },
+    setFocusedSshTarget: async (target) => {
+      await raw.setFocusedSshTarget?.(target);
+    },
+    hideFindInPageOverlay: async () => {
+      await raw.hideFindInPageOverlay?.();
+    },
   };
 }
 
@@ -3242,6 +3462,18 @@ function mappedOfficialSessionType(
 
 function normalizeStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
+}
+
+function normalizeProjectFileListVersion(value: unknown): string | number | undefined {
+  if (typeof value === "string" && value.length > 0) return value;
+  return numberOrUndefined(value);
+}
+
+function normalizeProjectFilePaths(value: unknown): string[] {
+  if (typeof value === "string") {
+    return value.split(/\r?\n/).filter((line) => line.length > 0);
+  }
+  return normalizeStringArray(value);
 }
 
 function rawArray(value: unknown): unknown[] {

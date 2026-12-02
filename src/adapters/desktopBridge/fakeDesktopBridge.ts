@@ -1052,6 +1052,8 @@ function sliceFakeMessagesThroughId(messages: NonNullable<SessionSummary["messag
   return index < 0 ? [...messages] : messages.slice(0, index + 1);
 }
 
+const fakeManagedWindows = new Map<string, Record<string, unknown>>();
+
 export const fakeDesktopBridge: DesktopBridge = {
   LocalSessions: createSessionBridge("code"),
   LocalAgentModeSessions: createCoworkSessionBridge(),
@@ -1067,6 +1069,11 @@ export const fakeDesktopBridge: DesktopBridge = {
     searchFileContents: async () => [],
     listProjectFiles: async () => [],
     setFocusedCwd: async () => true,
+    getProjectFileList: async () => ({ version: 1, paths: [] }),
+    getProjectFileListIfChanged: async (knownVersion) => ({ changed: false, version: knownVersion }),
+    searchFileContentsWithOptions: async () => [],
+    setFocusedSshTarget: async () => undefined,
+    hideFindInPageOverlay: async () => undefined,
   },
   BrowserUse: {
     listConnectedBrowsers: async () => fakeConnectedBrowsers.map((browser) => ({ ...browser })),
@@ -1259,5 +1266,54 @@ export const fakeDesktopBridge: DesktopBridge = {
     onZoomFactorChanged: () => () => undefined,
     openPopout: async () => false,
     setAlwaysOnTop: async () => false,
+    show: async () => undefined,
+    setModalScrimActive: async () => undefined,
+    reportModalScrim: async () => undefined,
+    reportFrameLayout: async () => undefined,
+    reportSidebarPlaceholder: async () => undefined,
+  },
+  WindowManager: {
+    registerWindow: async (idOrConfig, options) => {
+      const id = typeof idOrConfig === "string"
+        ? idOrConfig
+        : (typeof idOrConfig.id === "string" ? idOrConfig.id : `win_${fakeManagedWindows.size + 1}`);
+      const state: Record<string, unknown> = {
+        id,
+        ...(typeof idOrConfig === "object" && idOrConfig !== null ? idOrConfig : {}),
+        ...(options ?? {}),
+      };
+      fakeManagedWindows.set(id, state);
+      return { ...state };
+    },
+    unregisterWindow: async (windowId) => {
+      fakeManagedWindows.delete(windowId);
+    },
+    updateWindow: async (windowId, patch) => {
+      const next = { ...(fakeManagedWindows.get(windowId) ?? { id: windowId }), ...patch };
+      fakeManagedWindows.set(windowId, next);
+      return { ...next };
+    },
+    destroyWindow: async (windowId) => {
+      fakeManagedWindows.delete(windowId);
+    },
+    windowAction: async (windowId, action, payload) => ({ ok: true, windowId, action, payload }),
+    getWindowState: async (windowId) => {
+      if (!windowId) return null;
+      const entry = fakeManagedWindows.get(windowId);
+      return entry ? { ...entry } : null;
+    },
+    onWindowEvent: () => () => undefined,
+  },
+  EngineSurface: {
+    isAvailable: () => false,
+    uiRender: async () => null,
+    uiPress: async () => null,
+    uiInput: async () => null,
+    uiSelect: async () => null,
+    uiPromptEdit: async () => null,
+  },
+  Telemetry: {
+    reportRendererMemory: async () => undefined,
+    reportPrintCall: async () => undefined,
   },
 };

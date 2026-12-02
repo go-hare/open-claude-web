@@ -1,5 +1,16 @@
 import { fakeDesktopBridge } from "./fakeDesktopBridge";
-import { createDesktopBridgeFromOfficialNamespaces, type RawAccountDetails, type RawClaudeOfficeAddinBridge, type RawClaudeSettingsBridge, type RawClaudeWebBridge } from "./officialBridgeAdapter";
+import {
+  createDesktopBridgeFromOfficialNamespaces,
+  createOfficialDesktopBridge,
+  type RawAccountDetails,
+  type RawClaudeEngineSurfaceBridge,
+  type RawClaudeOfficeAddinBridge,
+  type RawClaudeSettingsBridge,
+  type RawClaudeTelemetryBridge,
+  type RawClaudeWebBridge,
+  type RawElectronWindowBridge,
+  type RawOfficialExtraNamespaces,
+} from "./officialBridgeAdapter";
 import type { DesktopBridge } from "./types";
 
 declare global {
@@ -8,6 +19,9 @@ declare global {
     "claude.web"?: RawClaudeWebBridge;
     "claude.settings"?: RawClaudeSettingsBridge;
     "claude.officeAddin"?: RawClaudeOfficeAddinBridge;
+    "electron_window"?: RawElectronWindowBridge;
+    "claude.engineSurface"?: RawClaudeEngineSurfaceBridge;
+    "claude.telemetry"?: RawClaudeTelemetryBridge;
     /**
      * Official mainView preload (`claudeAppSettings.filePickers.getPathForFile`).
      * Qj `io` / index `r2` — Electron `webUtils.getPathForFile`.
@@ -18,19 +32,22 @@ declare global {
       };
     };
     process?: {
+      platform?: string;
       versions?: Record<string, string | undefined>;
     };
   }
 }
 
-const officialWebBridge = window["claude.web"];
+const runtimeWindow = typeof window !== "undefined" ? window : undefined;
+const runtimeUserAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
+const officialWebBridge = runtimeWindow?.["claude.web"];
 const isElectronRenderer =
-  Boolean(window.process?.versions?.electron)
-  || /\bElectron\//.test(navigator.userAgent);
+  Boolean(runtimeWindow?.process?.versions?.electron)
+  || /\bElectron\//.test(runtimeUserAgent);
 
 export const desktopBridgeMode = officialWebBridge
   ? "official"
-  : window.claudeDesktopBridge
+  : runtimeWindow?.claudeDesktopBridge
     ? "custom"
     : isElectronRenderer
       ? "missing"
@@ -38,8 +55,34 @@ export const desktopBridgeMode = officialWebBridge
 
 export const isDesktopBridgeMissingInElectron = desktopBridgeMode === "missing";
 
-export const desktopBridge: DesktopBridge = window.claudeDesktopBridge
-  ?? (officialWebBridge ? createDesktopBridgeFromOfficialNamespaces(officialWebBridge, window["claude.settings"], window["claude.officeAddin"]) : fakeDesktopBridge);
+export const desktopBridge: DesktopBridge = runtimeWindow?.claudeDesktopBridge
+  ?? (officialWebBridge
+    ? createDesktopBridgeFromOfficialNamespaces(
+        officialWebBridge,
+        runtimeWindow?.["claude.settings"],
+        runtimeWindow?.["claude.officeAddin"],
+        {
+          electronWindow: runtimeWindow?.["electron_window"],
+          engineSurface: runtimeWindow?.["claude.engineSurface"],
+          telemetry: runtimeWindow?.["claude.telemetry"],
+        },
+      )
+    : fakeDesktopBridge);
+
+export {
+  createDesktopBridgeFromOfficialNamespaces,
+  createOfficialDesktopBridge,
+};
+
+export {
+  getDesktopBootSnapshot,
+  getDesktopDeviceClass,
+  getDesktopManagedConfig,
+  getDesktopPreferredLanguages,
+  type DesktopBootGlobalSource,
+  type DesktopBootSnapshot,
+  type DesktopDeviceClass,
+} from "./desktopBootGlobals";
 
 export type {
   AuthorizeDirectMcpResult,
@@ -55,6 +98,7 @@ export type {
   CoworkSpaceSummary,
   CoworkMountedProject,
   DirectMcpServerStatus,
+  EngineSurfaceBridge,
   SpaceFolderEntry,
   DesktopBridge,
   DesktopPreferences,
@@ -65,12 +109,25 @@ export type {
   LocalSessionEnvironmentBridge,
   LocalSessionsBridge,
   PermissionMode,
+  ProjectFileListIfChangedResult,
+  ProjectFileListResult,
+  ResourcesBridge,
   ScheduledTaskSummary,
   SendMessageInput,
   SessionSummary,
+  TelemetryBridge,
+  WindowBridge,
+  WindowManagerBridge,
   WorkspaceTrustResult,
   WorkspaceContext,
   WorkspaceSshConfig,
 } from "./types";
 
-export type { RawAccountDetails, RawClaudeWebBridge };
+export type {
+  RawAccountDetails,
+  RawClaudeEngineSurfaceBridge,
+  RawClaudeTelemetryBridge,
+  RawClaudeWebBridge,
+  RawElectronWindowBridge,
+  RawOfficialExtraNamespaces,
+};

@@ -1322,6 +1322,27 @@ export type WindowBridge = {
   openPopout?: (entry: EpitaxySidePanePopoutEntry) => Promise<boolean>;
   /** Official shared-18 `mx` `setPopoutAlwaysOnTop`. */
   setAlwaysOnTop?: (on: boolean) => Promise<boolean>;
+  /** Official 2.31226.1 WindowControl.show. */
+  show?: () => Promise<void>;
+  /** Official 2.31226.1 WindowControl.setModalScrimActive. */
+  setModalScrimActive?: (active: boolean) => Promise<void>;
+  /** Official 2.31226.1 WindowControl.reportModalScrim. */
+  reportModalScrim?: (id: string, active: boolean) => Promise<void>;
+  /** Official 2.31226.1 WindowControl.reportFrameLayout. */
+  reportFrameLayout?: (layout: Record<string, unknown>) => Promise<void>;
+  /** Official 2.31226.1 WindowControl.reportSidebarPlaceholder. */
+  reportSidebarPlaceholder?: (state: Record<string, unknown>) => Promise<void>;
+};
+
+export type ProjectFileListResult = {
+  version: string | number;
+  paths: string[];
+};
+
+export type ProjectFileListIfChangedResult = {
+  changed: boolean;
+  version: string | number;
+  paths?: string[];
 };
 
 /** Official claude.web.Resources (Le) — mention / content search for XC Files browser. */
@@ -1339,6 +1360,43 @@ export type ResourcesBridge = {
     relativePath?: string;
   }>>;
   setFocusedCwd?: (cwd: string | null) => Promise<unknown>;
+  /** Official 2.31226.1 Resources.getProjectFileList (file-index-worker backed). */
+  getProjectFileList?: (cwd?: string) => Promise<ProjectFileListResult>;
+  /** Official 2.31226.1 Resources.getProjectFileListIfChanged (file-index-worker backed). */
+  getProjectFileListIfChanged?: (knownVersion: string | number, cwd?: string) => Promise<ProjectFileListIfChangedResult>;
+  /** Official 2.31226.1 Resources.searchFileContentsWithOptions. */
+  searchFileContentsWithOptions?: (query: string, options?: Record<string, unknown>) => Promise<unknown[]>;
+  /** Official 2.31226.1 Resources.setFocusedSshTarget. */
+  setFocusedSshTarget?: (target: Record<string, unknown> | null) => Promise<void>;
+  /** Official 2.31226.1 Resources.hideFindInPageOverlay. */
+  hideFindInPageOverlay?: () => Promise<void>;
+};
+
+/** Official 2.31226.1 electron_window.WindowManager namespace. */
+export type WindowManagerBridge = {
+  registerWindow: (idOrConfig: string | Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>;
+  unregisterWindow: (windowId: string) => Promise<void>;
+  updateWindow: (windowId: string, patch: Record<string, unknown>) => Promise<unknown>;
+  destroyWindow: (windowId: string) => Promise<void>;
+  windowAction: (windowId: string, action: string, payload?: unknown) => Promise<unknown>;
+  getWindowState: (windowId?: string) => Promise<Record<string, unknown> | null>;
+  onWindowEvent: (listener: (event: unknown) => void) => () => void;
+};
+
+/** Official 2.31226.1 claude.engineSurface.EngineSurface namespace. */
+export type EngineSurfaceBridge = {
+  isAvailable: () => boolean;
+  uiRender: (...args: unknown[]) => Promise<unknown>;
+  uiPress: (...args: unknown[]) => Promise<unknown>;
+  uiInput: (...args: unknown[]) => Promise<unknown>;
+  uiSelect: (...args: unknown[]) => Promise<unknown>;
+  uiPromptEdit: (...args: unknown[]) => Promise<unknown>;
+};
+
+/** Official 2.31226.1 claude.telemetry namespace. */
+export type TelemetryBridge = {
+  reportRendererMemory: (...args: unknown[]) => Promise<void>;
+  reportPrintCall: (...args: unknown[]) => Promise<void>;
 };
 
 /**
@@ -1386,4 +1444,10 @@ export type DesktopBridge = {
   /** Official claude.web.Resources (Le). */
   Resources?: ResourcesBridge;
   Window: WindowBridge;
+  /** Official electron_window.WindowManager (2.31226.1). */
+  WindowManager?: WindowManagerBridge;
+  /** Official claude.engineSurface.EngineSurface (2.31226.1). */
+  EngineSurface?: EngineSurfaceBridge;
+  /** Official claude.telemetry (2.31226.1). */
+  Telemetry?: TelemetryBridge;
 };
