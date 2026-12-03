@@ -1,35 +1,99 @@
 import { useEffect, type ComponentType } from "react";
-import { AnalyticsPage } from "../features/analytics/AnalyticsPage";
-import { ScheduledTaskDetail as CoworkScheduledTaskDetail } from "../features/cowork/scheduled/ScheduledTaskDetail";
-import { ScheduledTaskEditor as CoworkScheduledTaskEditor } from "../features/cowork/scheduled/ScheduledTaskEditor";
-import { ScheduledTasks as CoworkScheduledTasks } from "../features/cowork/scheduled/ScheduledTasks";
-import { CoworkHome } from "../features/cowork/CoworkHome";
-import { CoworkSessionPage } from "../features/cowork/session/CoworkSessionPage";
-import { WebCodePage } from "../features/webcode/WebCodePage";
-import { CustomizePage } from "../features/customize/CustomizePage";
-import { DispatchPage } from "../features/dispatch/DispatchPage";
-import { EpitaxyHome } from "../features/epitaxy/EpitaxyHome";
-import { EpitaxyNotFoundPage } from "../features/epitaxy/EpitaxyNotFoundPage";
-import { EpitaxyPlainNotFoundPage } from "../features/epitaxy/EpitaxyPlainNotFoundPage";
-import { EpitaxySessionPage } from "../features/epitaxy/EpitaxySessionPage";
-import { ScheduledTaskDetail } from "../features/scheduled/ScheduledTaskDetail";
-import { ScheduledTaskEditor } from "../features/scheduled/ScheduledTaskEditor";
-import { ScheduledTasks } from "../features/scheduled/ScheduledTasks";
+import { lazyNamed } from "./lazyRoute";
 import { publicRoutes } from "./publicRoutes";
-import { SettingsPage } from "../features/settings/SettingsPage";
-import { PageNotFound } from "../features/shared/PageNotFound";
-import { TasksPage } from "../features/tasks/TasksPage";
-import {
-  ArtifactsLibraryPage,
-  BlankProjectPage,
-  DFramePageNotFoundPage,
-  ProjectCreatePage,
-  ProjectsNoPermissionPage,
-  ProjectsPage,
-  RecentsPage,
-  SpaceIndexPage,
-} from "../features/workspace/WorkspacePages";
-import { SpaceDetailPage } from "../features/workspace/SpaceDetailPage";
+
+type LazyRouteComponent = ComponentType<RouteViewProps>;
+
+const loadWorkspacePages = () => import("../features/workspace/WorkspacePages");
+
+const AnalyticsPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/analytics/AnalyticsPage"),
+  "AnalyticsPage",
+);
+const CoworkScheduledTaskDetail = lazyNamed<LazyRouteComponent>(
+  () => import("../features/cowork/scheduled/ScheduledTaskDetail"),
+  "ScheduledTaskDetail",
+);
+const CoworkScheduledTaskEditor = lazyNamed<LazyRouteComponent>(
+  () => import("../features/cowork/scheduled/ScheduledTaskEditor"),
+  "ScheduledTaskEditor",
+);
+const CoworkScheduledTasks = lazyNamed<LazyRouteComponent>(
+  () => import("../features/cowork/scheduled/ScheduledTasks"),
+  "ScheduledTasks",
+);
+const CoworkHome = lazyNamed<LazyRouteComponent>(
+  () => import("../features/cowork/CoworkHome"),
+  "CoworkHome",
+);
+const CoworkSessionPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/cowork/session/CoworkSessionPage"),
+  "CoworkSessionPage",
+);
+const WebCodePage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/webcode/WebCodePage"),
+  "WebCodePage",
+);
+const CustomizePage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/customize/CustomizePage"),
+  "CustomizePage",
+);
+const DispatchPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/dispatch/DispatchPage"),
+  "DispatchPage",
+);
+const EpitaxyHome = lazyNamed<LazyRouteComponent>(
+  () => import("../features/epitaxy/EpitaxyHome"),
+  "EpitaxyHome",
+);
+const EpitaxyNotFoundPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/epitaxy/EpitaxyNotFoundPage"),
+  "EpitaxyNotFoundPage",
+);
+const EpitaxyPlainNotFoundPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/epitaxy/EpitaxyPlainNotFoundPage"),
+  "EpitaxyPlainNotFoundPage",
+);
+const EpitaxySessionPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/epitaxy/EpitaxySessionPage"),
+  "EpitaxySessionPage",
+);
+const ScheduledTaskDetail = lazyNamed<LazyRouteComponent>(
+  () => import("../features/scheduled/ScheduledTaskDetail"),
+  "ScheduledTaskDetail",
+);
+const ScheduledTaskEditor = lazyNamed<LazyRouteComponent>(
+  () => import("../features/scheduled/ScheduledTaskEditor"),
+  "ScheduledTaskEditor",
+);
+const ScheduledTasks = lazyNamed<LazyRouteComponent>(
+  () => import("../features/scheduled/ScheduledTasks"),
+  "ScheduledTasks",
+);
+const SettingsPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/settings/SettingsPage"),
+  "SettingsPage",
+);
+const PageNotFound = lazyNamed<LazyRouteComponent>(
+  () => import("../features/shared/PageNotFound"),
+  "PageNotFound",
+);
+const TasksPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/tasks/TasksPage"),
+  "TasksPage",
+);
+const ArtifactsLibraryPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "ArtifactsLibraryPage");
+const BlankProjectPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "BlankProjectPage");
+const DFramePageNotFoundPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "DFramePageNotFoundPage");
+const ProjectCreatePage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "ProjectCreatePage");
+const ProjectsNoPermissionPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "ProjectsNoPermissionPage");
+const ProjectsPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "ProjectsPage");
+const RecentsPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "RecentsPage");
+const SpaceIndexPage = lazyNamed<LazyRouteComponent>(loadWorkspacePages, "SpaceIndexPage");
+const SpaceDetailPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/workspace/SpaceDetailPage"),
+  "SpaceDetailPage",
+);
 
 export type RouteKind = "epitaxy" | "code" | "customize" | "settings";
 

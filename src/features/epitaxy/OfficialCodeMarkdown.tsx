@@ -14,6 +14,7 @@ import {
   isValidElement,
   memo,
   useContext,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -65,6 +66,7 @@ import { handleCoworkTranscriptLinkClick } from "../settings/coworkTranscriptLin
 import { officialPierreLangFromPath } from "./diff/officialPierreLang";
 import { useOfficialPierreTheme, useWorkerPool } from "./diff/OfficialPierreWorkerPool";
 import { pierreTokenPaintOnPostRender } from "./diff/pierreTokenPaint";
+import { highlightCode } from "../shared/highlightWorkerClient";
 import "./diff/ensurePierreDiffsContainer";
 import "katex/dist/katex.min.css";
 
@@ -647,6 +649,95 @@ function hashCodeCacheKey(value: string) {
   return hash >>> 0;
 }
 
+const MAX_WORKER_HIGHLIGHT_CODE_LENGTH = 100 * 1024;
+const HLJS_CLASS_NAME_RE = /^(?:hljs|language)-[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/;
+const HLJS_HTML_TAG_RE = /<(\/?)span(?:\s+class="([^"]*)")?>|<[^>]*>/g;
+const HLJS_ENTITY_RE = /&(?:amp|lt|gt|quot|#x27|#39|#x2F|#(\d+)|#x([0-9a-fA-F]+));/g;
+
+function decodeHljsEntities(input: string): string {
+  if (!input.includes("&")) return input;
+  return input.replace(HLJS_ENTITY_RE, (entity, dec?: string, hex?: string) => {
+    switch (entity) {
+      case "&amp;":
+        return "&";
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      case "&#x27;":
+      case "&#39;":
+        return "'";
+      case "&#x2F;":
+        return "/";
+      default: {
+        const codePoint = dec
+          ? Number.parseInt(dec, 10)
+          : hex
+            ? Number.parseInt(hex, 16)
+            : Number.NaN;
+        return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : entity;
+      }
+    }
+  });
+}
+
+/**
+ * Parses highlight.js HTML output into safe React elements without dangerouslySetInnerHTML.
+ * Only allows `<span class="hljs-...">` / `<span class="language-...">` and `</span>`;
+ * rejects any unexpected tag or imbalance.
+ */
+function parseHljsHtmlToNodes(html: string): ReactNode[] | null {
+  type Frame = { className: string | null; children: ReactNode[] };
+  const stack: Frame[] = [{ className: null, children: [] }];
+  let lastIndex = 0;
+  let keyIndex = 0;
+
+  HLJS_HTML_TAG_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HLJS_HTML_TAG_RE.exec(html)) !== null) {
+    if (match.index > lastIndex) {
+      stack[stack.length - 1].children.push(
+        decodeHljsEntities(html.slice(lastIndex, match.index)),
+      );
+    }
+    const fullTag = match[0];
+    const isClosing = match[1] === "/";
+    const className = match[2];
+
+    if (isClosing && fullTag === "</span>") {
+      if (stack.length <= 1) return null;
+      const completed = stack.pop()!;
+      stack[stack.length - 1].children.push(
+        <span className={completed.className ?? undefined} key={keyIndex++}>
+          {completed.children}
+        </span>,
+      );
+    } else if (
+      !isClosing
+      && className !== undefined
+      && fullTag === `<span class="${className}">`
+      && HLJS_CLASS_NAME_RE.test(className)
+    ) {
+      stack.push({ className, children: [] });
+    } else {
+      return null;
+    }
+
+    lastIndex = match.index + fullTag.length;
+  }
+
+  if (lastIndex < html.length) {
+    stack[stack.length - 1].children.push(decodeHljsEntities(html.slice(lastIndex)));
+  }
+
+  if (stack.length !== 1) return null;
+  return stack[0].children;
+}
+
 /**
  * Official ab (c11959232):
  * Pierre File fence + copy button; shell run affordance when single-line bash/! prefix
@@ -664,6 +755,7 @@ export function OfficialAssistantCodeFence({ language, text }: { language?: stri
   const inline = useOfficialInlineRunForFence(runId);
   const strippedOutput = officialStripInlineRunTrailingPrompt(inline.output);
   const [copied, setCopied] = useState(false);
+  const [highlighted, setHighlighted] = useState<{ key: string; nodes: ReactNode[] } | null>(null);
   const trimmed = text.trimEnd();
   const isTextLang = !language || language === "text";
   const withoutBang = isTextLang ? trimmed.replace(/^![ \t]*/, "") : trimmed;
@@ -674,6 +766,35 @@ export function OfficialAssistantCodeFence({ language, text }: { language?: stri
     && (OFFICIAL_SHELL_LANGS.has((language ?? "").toLowerCase()) || bangShell)
     && !/[\r\n]/.test(withoutBang);
   const lang = resolveMarkdownLang(language);
+  const canWorkerHighlight =
+    !workerPool
+    && !isStreaming
+    && !isTextLang
+    && text.length > 0
+    && text.length <= MAX_WORKER_HIGHLIGHT_CODE_LENGTH;
+  const highlightKey = canWorkerHighlight && language ? `${language}\0${text}` : null;
+
+  useEffect(() => {
+    if (!highlightKey || !language) {
+      setHighlighted(null);
+      return;
+    }
+    const controller = new AbortController();
+    void highlightCode(text, language, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        const nodes = parseHljsHtmlToNodes(result.html);
+        setHighlighted(nodes ? { key: highlightKey, nodes } : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setHighlighted(null);
+        }
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [highlightKey, language, text]);
   // Official c19 `_g(1 + run + hiddenChars)` then padding-end `calc(K + 1ch)`.
   const actionCount = 1 + (canRunShell ? 1 : 0);
   const gutter = `calc(var(--cds-h-control)*${actionCount} + 3px*${actionCount - 1} + var(--cds-pad-xs)*3 + 2px)`;
@@ -712,7 +833,9 @@ export function OfficialAssistantCodeFence({ language, text }: { language?: stri
                 padding: `var(--cds-pad-md) calc(${gutter} + 1ch) var(--cds-pad-md) calc(10px + 1ch)`,
               }}
             >
-              <code className={language ? `language-${language}` : undefined}>{text}</code>
+              <code className={language ? `language-${language}` : undefined}>
+                {highlightKey && highlighted?.key === highlightKey ? highlighted.nodes : text}
+              </code>
             </pre>
           )}
         </div>

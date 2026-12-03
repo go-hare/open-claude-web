@@ -1,19 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { MotionConfig } from "motion/react";
 import {
   isReducedMotionActive,
   MOTION_MODE_CHANGE_EVENT,
 } from "../features/settings/appearanceSettings";
+import { lazyNamed } from "./lazyRoute";
 import { matchRoute } from "./routes";
 import { isDesktopBridgeMissingInElectron } from "../adapters/desktopBridge";
-import { BootstrapConnectionErrorPage } from "../features/public/AccessPages";
-import { LoginDesktopT5tPortal } from "../features/public/LoginDesktop";
 import { subscribeResponseCompletionEvents } from "../features/settings/responseCompletionNotify";
-import { DesktopFrame } from "../shell/DesktopFrame";
-import { DirectoryModal } from "../features/customize/directory/DirectoryModal";
-import { OfficialWorktreeDisposalDialog } from "../shell/OfficialWorktreeDisposalDialog";
-import { OfficialPierreWorkerPool } from "../features/epitaxy/diff/OfficialPierreWorkerPool";
-import { SettingsModal } from "../features/settings/SettingsModal";
+import {
+  officialDirectoryStore,
+  useOfficialDirectoryStore,
+} from "../features/customize/directory/officialDirectoryStore";
+import { officialWorktreeDisposalStore } from "../shell/officialWorktreeDisposalStore";
 import {
   parseSettingsHash,
   parseSettingsPath,
@@ -39,6 +46,69 @@ import { BOOTSTRAP_QUERY_KEY } from "../features/settings/bootstrapQuery";
 import { EPITAXY_ACTION_CENTER_SESSIONS_QUERY_KEY } from "../features/epitaxy/epitaxyActionCenterState";
 import { useOfficialCodeSessionMetaSync } from "../features/epitaxy/session/useOfficialCodeSessionMetaSync";
 
+const BootstrapConnectionErrorPage = lazyNamed<
+  typeof import("../features/public/AccessPages").BootstrapConnectionErrorPage
+>(() => import("../features/public/AccessPages"), "BootstrapConnectionErrorPage");
+const LoginDesktopT5tPortal = lazyNamed<
+  typeof import("../features/public/LoginDesktop").LoginDesktopT5tPortal
+>(() => import("../features/public/LoginDesktop"), "LoginDesktopT5tPortal");
+const DesktopFrame = lazyNamed<typeof import("../shell/DesktopFrame").DesktopFrame>(
+  () => import("../shell/DesktopFrame"),
+  "DesktopFrame",
+);
+const DirectoryModal = lazyNamed<
+  typeof import("../features/customize/directory/DirectoryModal").DirectoryModal
+>(() => import("../features/customize/directory/DirectoryModal"), "DirectoryModal");
+const OfficialWorktreeDisposalDialog = lazyNamed<
+  typeof import("../shell/OfficialWorktreeDisposalDialog").OfficialWorktreeDisposalDialog
+>(() => import("../shell/OfficialWorktreeDisposalDialog"), "OfficialWorktreeDisposalDialog");
+const OfficialPierreWorkerPool = lazyNamed<
+  typeof import("../features/epitaxy/diff/OfficialPierreWorkerPool").OfficialPierreWorkerPool
+>(() => import("../features/epitaxy/diff/OfficialPierreWorkerPool"), "OfficialPierreWorkerPool");
+const SettingsModal = lazyNamed<
+  typeof import("../features/settings/SettingsModal").SettingsModal
+>(() => import("../features/settings/SettingsModal"), "SettingsModal");
+
+const routeSkeleton = <div className="h-full w-full bg-surface-1" data-route-skeleton="true" />;
+
+type InteractiveAuthStoreLike = {
+  getState?: () => Promise<{ needsAuth?: boolean } | null> | { needsAuth?: boolean } | null;
+  onStateChange?: (listener: (state: { needsAuth?: boolean } | null) => void) => (() => void) | void;
+};
+
+function useInteractiveAuthNeedsAuth(): boolean {
+  const [needsAuth, setNeedsAuth] = useState(false);
+
+  useEffect(() => {
+    const store = (
+      window as unknown as {
+        "claude.web"?: {
+          LocalAgentModeSessions?: { interactiveAuthStore?: InteractiveAuthStoreLike };
+        };
+      }
+    )["claude.web"]?.LocalAgentModeSessions?.interactiveAuthStore;
+    if (!store?.getState) return;
+
+    let cancelled = false;
+    void Promise.resolve(store.getState())
+      .then((value) => {
+        if (!cancelled) setNeedsAuth(Boolean(value && typeof value === "object" && value.needsAuth));
+      })
+      .catch(() => {
+        if (!cancelled) setNeedsAuth(false);
+      });
+    const unsub = store.onStateChange?.((next) => {
+      if (!cancelled) setNeedsAuth(Boolean(next && typeof next === "object" && next.needsAuth));
+    });
+    return () => {
+      cancelled = true;
+      if (typeof unsub === "function") unsub();
+    };
+  }, []);
+
+  return needsAuth;
+}
+
 const getLocation = () => window.location.pathname + window.location.search;
 
 const subscribeLocation = (onChange: () => void) => {
@@ -59,6 +129,8 @@ const subscribeLocation = (onChange: () => void) => {
  */
 const LOGIN_GATE_EXEMPT = new Set([
   "/login",
+  "/setup-desktop-3p",
+  "/device-code-verify",
   "/oauth/device",
   "/oauth/code/success",
   "/restricted",
@@ -74,7 +146,40 @@ function isLoginGateExempt(pathname: string): boolean {
   return pathname.startsWith("/login/");
 }
 
+function isSecondaryUtilityRoute(pathname: string): boolean {
+  return (
+    pathname === "/setup-desktop-3p" ||
+    pathname.startsWith("/setup-desktop-3p/") ||
+    pathname === "/device-code-verify" ||
+    pathname.startsWith("/device-code-verify/")
+  );
+}
+
+function StandaloneUtilityRouteShell({ locationKey }: { locationKey: string }) {
+  const route = useMemo(() => matchRoute(window.location.pathname), [locationKey]);
+  const navigate = useCallback((path: string) => {
+    const dest = path.startsWith("/") ? path : `${window.location.pathname}${window.location.search}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (dest === current) return;
+    window.history.pushState({}, "", dest);
+    window.dispatchEvent(new Event("app:navigation"));
+  }, []);
+  return (
+    <Suspense fallback={routeSkeleton}>
+      <route.Component route={route} onNavigate={navigate} />
+    </Suspense>
+  );
+}
+
 export function App() {
+  const locationKey = useSyncExternalStore(subscribeLocation, getLocation);
+  if (isSecondaryUtilityRoute(window.location.pathname)) {
+    return <StandaloneUtilityRouteShell locationKey={locationKey} />;
+  }
+  return <MainAppShell locationKey={locationKey} />;
+}
+
+function MainAppShell({ locationKey }: { locationKey: string }) {
   useDesktopCoworkAccountSync();
   // Official ion-dist residual: feed Quick Entry bottom recent-chat list (setRecentChats).
   useDesktopQuickEntryRecentChatsSync();
@@ -87,6 +192,53 @@ export function App() {
   // Setup Apply → close small window → main SPA apply countdown → process relaunch.
   const { overlay: applyRelaunchOverlay } = useApplyRelaunchFromSetup();
   useEffect(() => subscribeResponseCompletionEvents(), []);
+  const settingsModalSection = settingsModalStore((s) => s.section);
+  const [settingsModalMounted, setSettingsModalMounted] = useState(
+    () =>
+      settingsModalStore.getState().section !== null ||
+      parseSettingsHash(window.location.hash) !== null,
+  );
+  useEffect(() => {
+    if (settingsModalSection !== null) setSettingsModalMounted(true);
+  }, [settingsModalSection]);
+  useEffect(() => {
+    settingsModalStore.getState().setMounted(true);
+    const parsed = parseSettingsHash(window.location.hash);
+    if (parsed && settingsModalStore.getState().section === null) {
+      settingsModalStore.getState().open(parsed.section, parsed.subpath);
+    }
+    return () => {
+      settingsModalStore.getState().setMounted(false);
+    };
+  }, []);
+  useEffect(() => {
+    if (settingsModalMounted) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "," || event.altKey || event.shiftKey) return;
+      if (!event.metaKey && !event.ctrlKey) return;
+      event.preventDefault();
+      settingsModalStore.getState().open("general");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsModalMounted]);
+
+  const directoryModalOpen = useOfficialDirectoryStore((s) => s.isOpen);
+  const [directoryModalMounted, setDirectoryModalMounted] = useState(
+    () =>
+      officialDirectoryStore.getState().isOpen ||
+      new URLSearchParams(window.location.search).has("directory-open"),
+  );
+  useEffect(() => {
+    if (directoryModalOpen) setDirectoryModalMounted(true);
+  }, [directoryModalOpen]);
+
+  const worktreeDisposalPending = useSyncExternalStore(
+    (listener) => officialWorktreeDisposalStore.subscribe(listener),
+    () => officialWorktreeDisposalStore.getState().pending !== null,
+    () => false,
+  );
+  const interactiveAuthNeedsAuth = useInteractiveAuthNeedsAuth();
   const [reducedMotion, setReducedMotion] = useState(isReducedMotionActive);
   useEffect(() => {
     const update = () => setReducedMotion(isReducedMotionActive());
@@ -98,7 +250,6 @@ export function App() {
       media.removeEventListener("change", update);
     };
   }, []);
-  const locationKey = useSyncExternalStore(subscribeLocation, getLocation);
   const route = useMemo(() => {
     const pathname = window.location.pathname;
     // Official Qs: /settings* on desktop opens O5 modal and replace to origin#settings/…
@@ -345,9 +496,19 @@ export function App() {
     // DirectoryModal from el/o7t/qCt. Settings is overlay, not this standalone branch.
     return (
       <>
-        <route.Component route={route} onNavigate={navigate} />
-        <DirectoryModal />
-        <SettingsModal />
+        <Suspense fallback={routeSkeleton}>
+          <route.Component route={route} onNavigate={navigate} />
+        </Suspense>
+        {directoryModalMounted ? (
+          <Suspense fallback={null}>
+            <DirectoryModal />
+          </Suspense>
+        ) : null}
+        {settingsModalMounted ? (
+          <Suspense fallback={null}>
+            <SettingsModal />
+          </Suspense>
+        ) : null}
         {applyRelaunchOverlay}
       </>
     );
@@ -373,7 +534,9 @@ export function App() {
     const loginRoute = matchRoute("/login");
     return (
       <>
-        <loginRoute.Component route={loginRoute} onNavigate={navigate} />
+        <Suspense fallback={routeSkeleton}>
+          <loginRoute.Component route={loginRoute} onNavigate={navigate} />
+        </Suspense>
         {applyRelaunchOverlay}
       </>
     );
@@ -395,7 +558,9 @@ export function App() {
   if (loginGate === "unknown") {
     return (
       <>
-        <BootstrapConnectionErrorPage />
+        <Suspense fallback={routeSkeleton}>
+          <BootstrapConnectionErrorPage />
+        </Suspense>
         {applyRelaunchOverlay}
       </>
     );
@@ -403,24 +568,48 @@ export function App() {
 
   // Official kI wraps Code shell with `sg` (PierreWorkerPool) once for the mode.
   // Keep pool outside route.Component so /code/:id A→B does not remount workers.
-  const main = <route.Component route={route} onNavigate={navigate} />;
+  const main = (
+    <Suspense fallback={routeSkeleton}>
+      <route.Component route={route} onNavigate={navigate} />
+    </Suspense>
+  );
   return (
     <MotionConfig reducedMotion={reducedMotion ? "always" : "user"}>
-      <DesktopFrame currentRoute={route} onNavigate={navigate}>
-        {route.kind === "code" ? (
-          <OfficialPierreWorkerPool>{main}</OfficialPierreWorkerPool>
-        ) : (
-          main
-        )}
-      </DesktopFrame>
+      <Suspense fallback={routeSkeleton}>
+        <DesktopFrame currentRoute={route} onNavigate={navigate}>
+          {route.kind === "code" ? (
+            <Suspense fallback={routeSkeleton}>
+              <OfficialPierreWorkerPool>{main}</OfficialPierreWorkerPool>
+            </Suspense>
+          ) : (
+            main
+          )}
+        </DesktopFrame>
+      </Suspense>
       {/* Official T5t: org force-login overlay when interactiveAuth.needsAuth (hide1p). */}
-      <LoginDesktopT5tPortal />
+      {interactiveAuthNeedsAuth ? (
+        <Suspense fallback={null}>
+          <LoginDesktopT5tPortal />
+        </Suspense>
+      ) : null}
       {/* Official $8t DirectoryModal — HT.open("plugins") from customize / cowork add. */}
-      <DirectoryModal />
+      {directoryModalMounted ? (
+        <Suspense fallback={null}>
+          <DirectoryModal />
+        </Suspense>
+      ) : null}
       {/* Official VYt: $Yt uncommitted worktree disposal confirm (archive/delete). */}
-      <OfficialWorktreeDisposalDialog />
+      {worktreeDisposalPending ? (
+        <Suspense fallback={null}>
+          <OfficialWorktreeDisposalDialog />
+        </Suspense>
+      ) : null}
       {/* Official Ois/Ris SettingsModal (cc011544b) — overlay, not SettingsDFrame. */}
-      <SettingsModal />
+      {settingsModalMounted ? (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      ) : null}
       {applyRelaunchOverlay}
     </MotionConfig>
   );

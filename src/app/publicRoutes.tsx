@@ -1,19 +1,45 @@
-import type { AppRoute } from "./routes";
-import {
-  ClaudeCodeInstallPage,
-  ClaudeCodeOnboardNotFoundPage,
-  DesktopTutorialPage,
-  NoOrganizationPage,
-  OAuthDevicePage,
-  RedirectPage,
-  ReportedPage,
-  ServiceStatusPage,
-  UnauthorizedPage,
-} from "../features/public/AccessPages";
-import { LoginDesktopPage } from "../features/public/LoginDesktop";
-import { DirectoryPage } from "../features/public/DirectoryPage";
-import { ChromeInstalledPage, ChromePage, DownloadPage } from "../features/public/MarketingPages";
-import { PageNotFound } from "../features/shared/PageNotFound";
+import type { ComponentType } from "react";
+import type { AppRoute, RouteViewProps } from "./routes";
+import { lazyNamed } from "./lazyRoute";
+
+type LazyRouteComponent = ComponentType<RouteViewProps>;
+
+const loadAccessPages = () => import("../features/public/AccessPages");
+const loadMarketingPages = () => import("../features/public/MarketingPages");
+
+const ClaudeCodeInstallPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "ClaudeCodeInstallPage");
+const ClaudeCodeOnboardNotFoundPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "ClaudeCodeOnboardNotFoundPage");
+const DesktopTutorialPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "DesktopTutorialPage");
+const NoOrganizationPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "NoOrganizationPage");
+const OAuthDevicePage = lazyNamed<LazyRouteComponent>(loadAccessPages, "OAuthDevicePage");
+const RedirectPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "RedirectPage");
+const ReportedPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "ReportedPage");
+const ServiceStatusPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "ServiceStatusPage");
+const UnauthorizedPage = lazyNamed<LazyRouteComponent>(loadAccessPages, "UnauthorizedPage");
+
+const LoginDesktopPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/public/LoginDesktop"),
+  "LoginDesktopPage",
+);
+const DirectoryPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/public/DirectoryPage"),
+  "DirectoryPage",
+);
+const ChromeInstalledPage = lazyNamed<LazyRouteComponent>(loadMarketingPages, "ChromeInstalledPage");
+const ChromePage = lazyNamed<LazyRouteComponent>(loadMarketingPages, "ChromePage");
+const DownloadPage = lazyNamed<LazyRouteComponent>(loadMarketingPages, "DownloadPage");
+const SetupDesktop3pPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/setup3p/SetupDesktop3pPage"),
+  "SetupDesktop3pPage",
+);
+const DeviceCodeVerifyPage = lazyNamed<LazyRouteComponent>(
+  () => import("../features/setup3p/DeviceCodeVerifyPage"),
+  "DeviceCodeVerifyPage",
+);
+const PageNotFound = lazyNamed<LazyRouteComponent>(
+  () => import("../features/shared/PageNotFound"),
+  "PageNotFound",
+);
 
 const startsWithPath = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 
@@ -37,8 +63,28 @@ export const publicRoutes: AppRoute[] = [
     Component: LoginDesktopPage,
     match: (pathname) => pathname === "/login" || pathname.startsWith("/login/"),
   },
-  // setup-desktop-3p: desktop residual ion-dist (c71860c77) 1:1 UI — not product SPA.
-  // openCustom3pSetupWindow → app://localhost/setup-desktop-3p (RESIDUAL_APP_SPA_PATHS).
+  {
+    id: "setup-desktop-3p",
+    path: "/setup-desktop-3p",
+    title: "Configure third-party inference",
+    navKey: "new-session",
+    kind: "settings",
+    frame: "standalone",
+    sourceChunk: "c71860c77-D_5H5Q2a.js Hn SetupDesktop3pPage + c6f6cf4c2-Cu4nXqjL.js",
+    Component: SetupDesktop3pPage,
+    match: (pathname) => startsWithPath(pathname, "/setup-desktop-3p"),
+  },
+  {
+    id: "device-code-verify",
+    path: "/device-code-verify",
+    title: "Sign in to continue",
+    navKey: "new-session",
+    kind: "settings",
+    frame: "standalone",
+    sourceChunk: "c71860c77-DxBWYQ9r.js DeviceCodeVerifyPage",
+    Component: DeviceCodeVerifyPage,
+    match: (pathname) => startsWithPath(pathname, "/device-code-verify"),
+  },
   { id: "ask-your-org", path: "/ask-your-org", title: "Ask your org", navKey: "new-session", kind: "settings", frame: "standalone", sourceChunk: "ce28369f9-C9QQvDN-.js:2962-3034", Component: RedirectPage, match: (pathname) => startsWithPath(pathname, "/ask-your-org") },
   { id: "security-root", path: "/security", title: "Security", navKey: "new-session", kind: "settings", frame: "standalone", sourceChunk: "index-D35w9RK9.js Nls + live redirect", Component: RedirectPage },
   { id: "crawl-root", path: "/crawl", title: "Crawl", navKey: "new-session", kind: "settings", frame: "standalone", sourceChunk: "index-D35w9RK9.js Els + live redirect", Component: RedirectPage },

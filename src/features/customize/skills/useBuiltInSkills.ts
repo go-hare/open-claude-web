@@ -1,8 +1,49 @@
 import { useEffect, useState } from "react";
-import { desktopBridge } from "../../../adapters/desktopBridge";
+import { desktopBridge, type DesktopBridge } from "../../../adapters/desktopBridge";
 import { readPersistedFrameMode } from "../../../stores/frameStoreHelpers";
 import { mergeBuiltInSkills, OFFICIAL_COWORK_BUILTIN_SKILLS } from "./officialCoworkBuiltInSkills";
 import type { BuiltInSkill } from "./skillTypes";
+
+export type BuiltInSkillsBridge = Pick<Partial<DesktopBridge>, "LocalAgentModeSessions" | "Skills">;
+
+/**
+ * Loads cowork-scoped slash commands from LocalAgentModeSessions and enabled
+ * bundled skills from Desktop's `claude.skills.Skills`, merging both cleanly
+ * with official RT()/K2e builtins (deduplicated by name).
+ */
+export async function loadBuiltInSkills(
+  bridge: BuiltInSkillsBridge = desktopBridge,
+): Promise<BuiltInSkill[]> {
+  const commandsPromise = bridge.LocalAgentModeSessions?.getSupportedCommands
+    ? Promise.resolve()
+        .then(() => bridge.LocalAgentModeSessions?.getSupportedCommands?.())
+        .catch(() => [])
+    : Promise.resolve([]);
+
+  const bundledPromise = bridge.Skills?.listBundledSkills
+    ? Promise.resolve()
+        .then(() => bridge.Skills?.listBundledSkills?.())
+        .catch(() => [])
+    : Promise.resolve([]);
+
+  const [commands, bundled] = await Promise.all([commandsPromise, bundledPromise]);
+
+  const fromBundled: BuiltInSkill[] = (bundled ?? [])
+    .filter((skill) => skill.enabled !== false && Boolean(skill.name))
+    .map((skill) => ({
+      name: skill.name,
+      description: skill.description || undefined,
+    }));
+
+  const fromHost: BuiltInSkill[] = (commands ?? [])
+    .filter((command) => command.scope === "cowork" && Boolean(command.name))
+    .map((command) => ({
+      name: command.name,
+      description: command.description || undefined,
+    }));
+
+  return mergeBuiltInSkills([...fromBundled, ...fromHost]);
+}
 
 /**
  * Official Aa() / _a() are react-query: remounting $l does not flip isLoading back to true.
@@ -18,7 +59,8 @@ let cachedBuiltInSkills: BuiltInSkill[] | undefined;
  * - Ua/N6: selectedMode === "task" (desktop dframe mode === "cowork")
  *
  * Without the task/cowork mode gate, built-ins stay hidden even if host returns them.
- * Host results are merged with official RT()/K2e builtins so consolidate-memory is never dropped.
+ * Host results and enabled Desktop bundled skills are merged with official RT()/K2e
+ * builtins so consolidate-memory is never dropped.
  */
 export function useBuiltInSkills(): {
   builtInSkills: BuiltInSkill[];
@@ -58,22 +100,11 @@ export function useBuiltInSkills(): {
         setIsLoading(true);
       }
       try {
-        const bridge = desktopBridge.LocalAgentModeSessions;
-        if (!bridge?.getSupportedCommands) {
-          // No host: still show official RT()/K2e builtins (matches desktop Skills when flag on).
-          apply(mergeBuiltInSkills([]));
-          return;
-        }
-        const commands = await bridge.getSupportedCommands();
+        const merged = await loadBuiltInSkills(desktopBridge);
         if (cancelled) return;
-        const fromHost = (commands ?? [])
-          .filter((command) => command.scope === "cowork" && command.name)
-          .map((command) => ({
-            name: command.name,
-            description: command.description,
-          }));
-        apply(mergeBuiltInSkills(fromHost));
+        apply(merged);
       } catch {
+        if (cancelled) return;
         apply(mergeBuiltInSkills([]));
       }
     };
