@@ -1061,6 +1061,24 @@ export type LocalSkillRecord = {
   updatedAt?: string;
 };
 
+/** Official claude.skills.Skills bundled / merged skill record (2.31226.1). */
+export type BundledSkillRecord = {
+  skillId: string;
+  name: string;
+  description: string;
+  creatorType?: string;
+  source?: string;
+  updatedAt?: string;
+  enabled: boolean;
+};
+
+/** Official claude.skills.Skills namespace (2.31226.1). */
+export type SkillsBridge = {
+  listSkills?: () => Promise<BundledSkillRecord[]>;
+  listBundledSkills?: () => Promise<BundledSkillRecord[]>;
+  getSkillFiles?: (skillRef: string) => Promise<Array<{ path: string; content: string }>>;
+};
+
 /** Residual Direct MCP status bag entry (mQe / getDirectMcpServerStatuses). */
 export type DirectMcpServerStatus = {
   name: string;
@@ -1448,6 +1466,8 @@ export type DesktopBridge = {
   WindowManager?: WindowManagerBridge;
   /** Official claude.engineSurface.EngineSurface (2.31226.1). */
   EngineSurface?: EngineSurfaceBridge;
+  /** Official claude.skills.Skills (2.31226.1). */
+  Skills?: SkillsBridge;
   /** Official claude.telemetry (2.31226.1). */
   Telemetry?: TelemetryBridge;
 };

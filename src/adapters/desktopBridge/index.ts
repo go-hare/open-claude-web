@@ -6,6 +6,7 @@ import {
   type RawClaudeEngineSurfaceBridge,
   type RawClaudeOfficeAddinBridge,
   type RawClaudeSettingsBridge,
+  type RawClaudeSkillsBridge,
   type RawClaudeTelemetryBridge,
   type RawClaudeWebBridge,
   type RawElectronWindowBridge,
@@ -21,6 +22,7 @@ declare global {
     "claude.officeAddin"?: RawClaudeOfficeAddinBridge;
     "electron_window"?: RawElectronWindowBridge;
     "claude.engineSurface"?: RawClaudeEngineSurfaceBridge;
+    "claude.skills"?: RawClaudeSkillsBridge;
     "claude.telemetry"?: RawClaudeTelemetryBridge;
     /**
      * Official mainView preload (`claudeAppSettings.filePickers.getPathForFile`).
@@ -64,6 +66,7 @@ export const desktopBridge: DesktopBridge = runtimeWindow?.claudeDesktopBridge
         {
           electronWindow: runtimeWindow?.["electron_window"],
           engineSurface: runtimeWindow?.["claude.engineSurface"],
+          skills: runtimeWindow?.["claude.skills"],
           telemetry: runtimeWindow?.["claude.telemetry"],
         },
       )
@@ -87,6 +90,7 @@ export {
 export type {
   AuthorizeDirectMcpResult,
   BrowserUseBridge,
+  BundledSkillRecord,
   ChatMessage,
   CodeStats,
   ConnectedBrowser,
@@ -115,6 +119,7 @@ export type {
   ScheduledTaskSummary,
   SendMessageInput,
   SessionSummary,
+  SkillsBridge,
   TelemetryBridge,
   WindowBridge,
   WindowManagerBridge,
@@ -126,6 +131,7 @@ export type {
 export type {
   RawAccountDetails,
   RawClaudeEngineSurfaceBridge,
+  RawClaudeSkillsBridge,
   RawClaudeTelemetryBridge,
   RawClaudeWebBridge,
   RawElectronWindowBridge,

@@ -1312,6 +1312,11 @@ export const fakeDesktopBridge: DesktopBridge = {
     uiSelect: async () => null,
     uiPromptEdit: async () => null,
   },
+  Skills: {
+    listSkills: async () => [],
+    listBundledSkills: async () => [],
+    getSkillFiles: async () => [],
+  },
   Telemetry: {
     reportRendererMemory: async () => undefined,
     reportPrintCall: async () => undefined,

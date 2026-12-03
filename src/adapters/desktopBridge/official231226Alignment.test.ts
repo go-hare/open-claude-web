@@ -6,6 +6,7 @@ import {
   getDesktopManagedConfig,
   getDesktopPreferredLanguages,
   type RawClaudeEngineSurfaceBridge,
+  type RawClaudeSkillsBridge,
   type RawClaudeTelemetryBridge,
   type RawClaudeWebBridge,
   type RawElectronWindowBridge,
@@ -160,9 +161,12 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
     const getProjectFileListIfChanged = vi.fn()
       .mockResolvedValueOnce({ changed: false, version: 7 })
       .mockResolvedValueOnce({ changed: true, version: 8, paths: ["src/index.ts", "src/new.ts"] });
-    const searchFileContentsWithOptions = vi.fn().mockResolvedValue([
-      { path: "src/index.ts", line: 12, preview: "desktopBridge" },
-    ]);
+    const searchFileContentsWithOptions = vi.fn().mockResolvedValue({
+      matches: [
+        { path: "src/index.ts", line: 12, preview: "desktopBridge" },
+      ],
+      patternRefused: false,
+    });
     const setFocusedSshTarget = vi.fn().mockResolvedValue(undefined);
     const hideFindInPageOverlay = vi.fn().mockResolvedValue(undefined);
 
@@ -268,19 +272,19 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
     });
   });
 
-  it("wires electron_window::WindowManager, claude.engineSurface, and claude.telemetry", async () => {
+  it("wires electron_window::WindowManager (PascalCase), claude.engineSurface, and claude.telemetry (nested reporters)", async () => {
     let capturedWindowListener: ((event: unknown) => void) | undefined;
     const unsubscribeSpy = vi.fn();
 
     const electronWindow: RawElectronWindowBridge = {
       WindowManager: {
-        registerWindow: vi.fn().mockResolvedValue({ id: "win-1", registered: true }),
-        unregisterWindow: vi.fn().mockResolvedValue(undefined),
-        updateWindow: vi.fn().mockResolvedValue({ id: "win-1", title: "Updated" }),
-        destroyWindow: vi.fn().mockResolvedValue(undefined),
-        windowAction: vi.fn().mockResolvedValue({ ok: true }),
-        getWindowState: vi.fn().mockResolvedValue({ id: "win-1", focused: true }),
-        onWindowEvent: vi.fn((listener) => {
+        RegisterWindow: vi.fn().mockResolvedValue({ id: "win-1", registered: true }),
+        UnregisterWindow: vi.fn().mockResolvedValue(undefined),
+        UpdateWindow: vi.fn().mockResolvedValue({ id: "win-1", title: "Updated" }),
+        DestroyWindow: vi.fn().mockResolvedValue(undefined),
+        WindowAction: vi.fn().mockResolvedValue({ ok: true }),
+        GetWindowState: vi.fn().mockResolvedValue({ id: "win-1", focused: true }),
+        WindowEvent: vi.fn((listener) => {
           capturedWindowListener = listener;
           return unsubscribeSpy;
         }),
@@ -299,8 +303,12 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
     };
 
     const telemetry: RawClaudeTelemetryBridge = {
-      reportRendererMemory: vi.fn().mockResolvedValue(undefined),
-      reportPrintCall: vi.fn().mockResolvedValue(undefined),
+      RendererMemoryReporter: {
+        report: vi.fn().mockResolvedValue({ ok: true }),
+      },
+      PrintCallReporter: {
+        report: vi.fn().mockResolvedValue({ ok: true }),
+      },
     };
 
     const bridge = createOfficialDesktopBridge({}, undefined, undefined, {
@@ -313,15 +321,18 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
       id: "win-1",
       registered: true,
     });
-    expect(electronWindow.WindowManager?.registerWindow).toHaveBeenCalledWith("win-1", { width: 800 });
+    expect(electronWindow.WindowManager?.RegisterWindow).toHaveBeenCalledWith("win-1", { width: 800 });
 
     expect(await bridge.WindowManager?.updateWindow("win-1", { title: "Updated" })).toEqual({
       id: "win-1",
       title: "Updated",
     });
+    expect(electronWindow.WindowManager?.UpdateWindow).toHaveBeenCalledWith("win-1", { title: "Updated" });
+
     expect(await bridge.WindowManager?.windowAction("win-1", "focus", { steal: false })).toEqual({ ok: true });
-    expect(electronWindow.WindowManager?.windowAction).toHaveBeenCalledWith("win-1", "focus", { steal: false });
+    expect(electronWindow.WindowManager?.WindowAction).toHaveBeenCalledWith("win-1", "focus", { steal: false });
     expect(await bridge.WindowManager?.getWindowState("win-1")).toEqual({ id: "win-1", focused: true });
+    expect(electronWindow.WindowManager?.GetWindowState).toHaveBeenCalledWith("win-1");
 
     const seenEvents: unknown[] = [];
     const unsubscribe = bridge.WindowManager?.onWindowEvent((event) => seenEvents.push(event));
@@ -332,8 +343,8 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
 
     await bridge.WindowManager?.unregisterWindow("win-1");
     await bridge.WindowManager?.destroyWindow("win-1");
-    expect(electronWindow.WindowManager?.unregisterWindow).toHaveBeenCalledWith("win-1");
-    expect(electronWindow.WindowManager?.destroyWindow).toHaveBeenCalledWith("win-1");
+    expect(electronWindow.WindowManager?.UnregisterWindow).toHaveBeenCalledWith("win-1");
+    expect(electronWindow.WindowManager?.DestroyWindow).toHaveBeenCalledWith("win-1");
 
     expect(bridge.EngineSurface?.isAvailable()).toBe(true);
     expect(await bridge.EngineSurface?.uiRender({ tree: [] })).toEqual({ rendered: true });
@@ -343,9 +354,39 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
     expect(await bridge.EngineSurface?.uiPromptEdit("prompt-1", "updated")).toEqual({ edited: true });
 
     await bridge.Telemetry?.reportRendererMemory({ jsHeapSizeMB: 128 });
-    await bridge.Telemetry?.reportPrintCall({ source: "shortcut" });
-    expect(telemetry.reportRendererMemory).toHaveBeenCalledWith({ jsHeapSizeMB: 128 });
-    expect(telemetry.reportPrintCall).toHaveBeenCalledWith({ source: "shortcut" });
+    await bridge.Telemetry?.reportPrintCall(true);
+    expect(telemetry.RendererMemoryReporter?.report).toHaveBeenCalledWith({ jsHeapSizeMB: 128 });
+    expect(telemetry.PrintCallReporter?.report).toHaveBeenCalledWith(true);
+  });
+
+  it("supports legacy camelCase WindowManager, flat Telemetry, and array searchFileContentsWithOptions fallbacks", async () => {
+    const registerWindow = vi.fn().mockResolvedValue({ id: "legacy-win" });
+    const getWindowState = vi.fn().mockResolvedValue({ id: "legacy-win", visible: true });
+    const reportRendererMemory = vi.fn().mockResolvedValue(undefined);
+    const reportPrintCall = vi.fn().mockResolvedValue(undefined);
+    const searchFileContentsWithOptions = vi.fn().mockResolvedValue([
+      { path: "src/app.ts", line: 3, preview: "legacy" },
+    ]);
+
+    const bridge = createOfficialDesktopBridge(
+      { Resources: { searchFileContentsWithOptions } },
+      undefined,
+      undefined,
+      {
+        electronWindow: { WindowManager: { registerWindow, getWindowState } },
+        telemetry: { reportRendererMemory, reportPrintCall },
+      },
+    );
+
+    expect(await bridge.WindowManager?.registerWindow("legacy-win")).toEqual({ id: "legacy-win" });
+    expect(await bridge.WindowManager?.getWindowState("legacy-win")).toEqual({ id: "legacy-win", visible: true });
+    await bridge.Telemetry?.reportRendererMemory({ mb: 64 });
+    await bridge.Telemetry?.reportPrintCall(false);
+    expect(reportRendererMemory).toHaveBeenCalledWith({ mb: 64 });
+    expect(reportPrintCall).toHaveBeenCalledWith(false);
+    expect(await bridge.Resources?.searchFileContentsWithOptions?.("legacy")).toEqual([
+      { path: "src/app.ts", line: 3, preview: "legacy" },
+    ]);
   });
 
   it("falls back safely without throwing when running against an older shell missing 2.31226.1 APIs", async () => {
@@ -371,27 +412,137 @@ describe("createOfficialDesktopBridge (official 2.31226.1 wiring)", () => {
     expect(bridge.EngineSurface?.isAvailable()).toBe(false);
     await expect(bridge.EngineSurface?.uiRender({})).resolves.toBeUndefined();
 
+    expect(await bridge.Skills?.listSkills?.()).toEqual([]);
+    expect(await bridge.Skills?.listBundledSkills?.()).toEqual([]);
+    expect(await bridge.Skills?.getSkillFiles?.("bundled:docx")).toEqual([]);
+
     await expect(bridge.Telemetry?.reportRendererMemory({})).resolves.toBeUndefined();
     await expect(bridge.Telemetry?.reportPrintCall({})).resolves.toBeUndefined();
   });
 
-  it("picks up window['electron_window'], window['claude.engineSurface'], and window['claude.telemetry'] when extra is omitted", async () => {
-    const reportPrintCall = vi.fn().mockResolvedValue(undefined);
+  it("wires claude.skills::Skills listBundledSkills, listSkills, and getSkillFiles with boundary normalization", async () => {
+    const bundled = [
+      {
+        skillId: "bundled:docx",
+        name: "docx",
+        description: "Create and edit Word documents",
+        creatorType: "anthropic",
+        source: "anthropic",
+        updatedAt: "v1.0.0",
+        enabled: true,
+      },
+      {
+        skillId: "bundled:frontend-design",
+        name: "frontend-design",
+        description: "Build polished web UIs",
+        creatorType: "anthropic",
+        source: "anthropic",
+        updatedAt: "v1.0.0",
+        enabled: false,
+      },
+      { invalid: true },
+    ];
+    const skills: RawClaudeSkillsBridge = {
+      Skills: {
+        listBundledSkills: vi.fn().mockResolvedValue(bundled),
+        listSkills: vi.fn().mockResolvedValue([
+          ...bundled.slice(0, 1),
+          { name: "custom-skill", description: 123 },
+        ]),
+        getSkillFiles: vi.fn().mockResolvedValue([
+          { path: "SKILL.md", content: "# docx" },
+          { path: "notes.txt" },
+          { content: "missing-path" },
+        ]),
+      },
+    };
+
+    const bridge = createOfficialDesktopBridge({}, undefined, undefined, { skills });
+
+    expect(await bridge.Skills?.listBundledSkills?.()).toEqual([
+      {
+        skillId: "bundled:docx",
+        name: "docx",
+        description: "Create and edit Word documents",
+        creatorType: "anthropic",
+        source: "anthropic",
+        updatedAt: "v1.0.0",
+        enabled: true,
+      },
+      {
+        skillId: "bundled:frontend-design",
+        name: "frontend-design",
+        description: "Build polished web UIs",
+        creatorType: "anthropic",
+        source: "anthropic",
+        updatedAt: "v1.0.0",
+        enabled: false,
+      },
+    ]);
+
+    expect(await bridge.Skills?.listSkills?.()).toEqual([
+      {
+        skillId: "bundled:docx",
+        name: "docx",
+        description: "Create and edit Word documents",
+        creatorType: "anthropic",
+        source: "anthropic",
+        updatedAt: "v1.0.0",
+        enabled: true,
+      },
+      {
+        skillId: "custom-skill",
+        name: "custom-skill",
+        description: "",
+        enabled: true,
+      },
+    ]);
+
+    expect(await bridge.Skills?.getSkillFiles?.("bundled:docx")).toEqual([
+      { path: "SKILL.md", content: "# docx" },
+      { path: "notes.txt", content: "" },
+    ]);
+    expect(skills.Skills?.getSkillFiles).toHaveBeenCalledWith("bundled:docx");
+  });
+
+  it("picks up window['electron_window'], window['claude.engineSurface'], window['claude.skills'], and window['claude.telemetry'] when extra is omitted", async () => {
+    const reportPrintCall = vi.fn().mockResolvedValue({ ok: true });
     const uiRender = vi.fn().mockResolvedValue({ ok: true });
-    const getWindowState = vi.fn().mockResolvedValue({ id: "main", visible: true });
+    const GetWindowState = vi.fn().mockResolvedValue({ id: "main", visible: true });
+    const listBundledSkills = vi.fn().mockResolvedValue([
+      {
+        skillId: "bundled:pdf",
+        name: "pdf",
+        description: "Work with PDFs",
+        creatorType: "anthropic",
+        source: "anthropic",
+        enabled: true,
+      },
+    ]);
 
     vi.stubGlobal("window", {
-      electron_window: { WindowManager: { getWindowState } },
+      electron_window: { WindowManager: { GetWindowState } },
       "claude.engineSurface": { EngineSurface: { uiRender } },
-      "claude.telemetry": { reportPrintCall },
+      "claude.skills": { Skills: { listBundledSkills } },
+      "claude.telemetry": { PrintCallReporter: { report: reportPrintCall } },
     });
 
     const bridge = createOfficialDesktopBridge({});
     expect(await bridge.WindowManager?.getWindowState("main")).toEqual({ id: "main", visible: true });
     expect(bridge.EngineSurface?.isAvailable()).toBe(true);
     expect(await bridge.EngineSurface?.uiRender("panel")).toEqual({ ok: true });
-    await bridge.Telemetry?.reportPrintCall({ reason: "menu" });
-    expect(reportPrintCall).toHaveBeenCalledWith({ reason: "menu" });
+    expect(await bridge.Skills?.listBundledSkills?.()).toEqual([
+      {
+        skillId: "bundled:pdf",
+        name: "pdf",
+        description: "Work with PDFs",
+        creatorType: "anthropic",
+        source: "anthropic",
+        enabled: true,
+      },
+    ]);
+    await bridge.Telemetry?.reportPrintCall(true);
+    expect(reportPrintCall).toHaveBeenCalledWith(true);
   });
 });
 
@@ -445,6 +596,10 @@ describe("fakeDesktopBridge (official 2.31226.1 methods)", () => {
     expect(await fakeDesktopBridge.EngineSurface?.uiInput({})).toBeNull();
     expect(await fakeDesktopBridge.EngineSurface?.uiSelect({})).toBeNull();
     expect(await fakeDesktopBridge.EngineSurface?.uiPromptEdit({})).toBeNull();
+
+    expect(await fakeDesktopBridge.Skills?.listSkills?.()).toEqual([]);
+    expect(await fakeDesktopBridge.Skills?.listBundledSkills?.()).toEqual([]);
+    expect(await fakeDesktopBridge.Skills?.getSkillFiles?.("bundled:pdf")).toEqual([]);
 
     await expect(fakeDesktopBridge.Telemetry?.reportRendererMemory({ mb: 64 })).resolves.toBeUndefined();
     await expect(fakeDesktopBridge.Telemetry?.reportPrintCall({ page: 1 })).resolves.toBeUndefined();

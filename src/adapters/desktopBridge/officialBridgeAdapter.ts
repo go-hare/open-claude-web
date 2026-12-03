@@ -1,5 +1,6 @@
 import type {
   AuthorizeDirectMcpResult,
+  BundledSkillRecord,
   ChatMessage,
   CodeStats,
   CoworkSpaceSummary,
@@ -30,6 +31,7 @@ import type {
   ShellPtyEvent,
   ShellPtyStartResult,
   SessionSummary,
+  SkillsBridge,
   SlashCommand,
   StartSessionInput,
   TelemetryBridge,
@@ -470,6 +472,13 @@ export type RawClaudeSettingsBridge = {
 };
 
 export type RawWindowManagerBridge = {
+  RegisterWindow?: (...args: unknown[]) => Promise<unknown>;
+  UnregisterWindow?: (windowId: string) => Promise<unknown>;
+  UpdateWindow?: (windowId: string, patch: Record<string, unknown>) => Promise<unknown>;
+  DestroyWindow?: (windowId: string) => Promise<unknown>;
+  WindowAction?: (windowId: string, action: string, payload?: unknown) => Promise<unknown>;
+  GetWindowState?: (windowId?: string) => Promise<unknown>;
+  WindowEvent?: RawEventSubscription;
   registerWindow?: (...args: unknown[]) => Promise<unknown>;
   unregisterWindow?: (windowId: string) => Promise<unknown>;
   updateWindow?: (windowId: string, patch: Record<string, unknown>) => Promise<unknown>;
@@ -498,6 +507,12 @@ export type RawClaudeEngineSurfaceBridge = {
 };
 
 export type RawClaudeTelemetryBridge = {
+  RendererMemoryReporter?: {
+    report?: (...args: unknown[]) => Promise<unknown> | unknown;
+  };
+  PrintCallReporter?: {
+    report?: (...args: unknown[]) => Promise<unknown> | unknown;
+  };
   reportRendererMemory?: (...args: unknown[]) => Promise<unknown> | unknown;
   reportPrintCall?: (...args: unknown[]) => Promise<unknown> | unknown;
   Telemetry?: {
@@ -506,9 +521,20 @@ export type RawClaudeTelemetryBridge = {
   };
 };
 
+export type RawSkillsBridge = {
+  listSkills?: () => Promise<unknown>;
+  listBundledSkills?: () => Promise<unknown>;
+  getSkillFiles?: (skillRef: string) => Promise<unknown>;
+};
+
+export type RawClaudeSkillsBridge = {
+  Skills?: RawSkillsBridge;
+};
+
 export type RawOfficialExtraNamespaces = {
   electronWindow?: RawElectronWindowBridge;
   engineSurface?: RawClaudeEngineSurfaceBridge;
+  skills?: RawClaudeSkillsBridge;
   telemetry?: RawClaudeTelemetryBridge;
 };
 
@@ -525,11 +551,13 @@ function resolveExtraNamespaces(extra?: RawOfficialExtraNamespaces): RawOfficial
   const win = window as unknown as {
     electron_window?: RawElectronWindowBridge;
     "claude.engineSurface"?: RawClaudeEngineSurfaceBridge;
+    "claude.skills"?: RawClaudeSkillsBridge;
     "claude.telemetry"?: RawClaudeTelemetryBridge;
   };
   return {
     electronWindow: win.electron_window,
     engineSurface: win["claude.engineSurface"],
+    skills: win["claude.skills"],
     telemetry: win["claude.telemetry"],
   };
 }
@@ -705,6 +733,7 @@ export function createDesktopBridgeFromOfficialNamespaces(
     },
     WindowManager: createWindowManagerBridge(namespaces.electronWindow?.WindowManager),
     EngineSurface: createEngineSurfaceBridge(namespaces.engineSurface?.EngineSurface),
+    Skills: createSkillsBridge(namespaces.skills?.Skills),
     Telemetry: createTelemetryBridge(namespaces.telemetry),
   };
 }
@@ -725,39 +754,45 @@ function asStrictBoolean(value: unknown): boolean {
 function createWindowManagerBridge(raw: RawWindowManagerBridge | undefined): WindowManagerBridge {
   return {
     registerWindow: async (idOrConfig, options) => {
+      const fn = raw?.RegisterWindow ?? raw?.registerWindow;
       if (options !== undefined) {
-        return await raw?.registerWindow?.(idOrConfig, options);
+        return await fn?.call(raw, idOrConfig, options);
       }
-      return await raw?.registerWindow?.(idOrConfig);
+      return await fn?.call(raw, idOrConfig);
     },
     unregisterWindow: async (windowId) => {
-      await raw?.unregisterWindow?.(windowId);
+      const fn = raw?.UnregisterWindow ?? raw?.unregisterWindow;
+      await fn?.call(raw, windowId);
     },
     updateWindow: async (windowId, patch) => {
-      return await raw?.updateWindow?.(windowId, patch);
+      const fn = raw?.UpdateWindow ?? raw?.updateWindow;
+      return await fn?.call(raw, windowId, patch);
     },
     destroyWindow: async (windowId) => {
-      await raw?.destroyWindow?.(windowId);
+      const fn = raw?.DestroyWindow ?? raw?.destroyWindow;
+      await fn?.call(raw, windowId);
     },
     windowAction: async (windowId, action, payload) => {
+      const fn = raw?.WindowAction ?? raw?.windowAction;
       if (payload !== undefined) {
-        return await raw?.windowAction?.(windowId, action, payload);
+        return await fn?.call(raw, windowId, action, payload);
       }
-      return await raw?.windowAction?.(windowId, action);
+      return await fn?.call(raw, windowId, action);
     },
     getWindowState: async (windowId) => {
+      const fn = raw?.GetWindowState ?? raw?.getWindowState;
       const result = windowId !== undefined
-        ? await raw?.getWindowState?.(windowId).catch(() => null)
-        : await raw?.getWindowState?.().catch(() => null);
+        ? await fn?.call(raw, windowId).catch(() => null)
+        : await fn?.call(raw).catch(() => null);
       if (typeof result === "object" && result !== null && !Array.isArray(result)) {
         return result as Record<string, unknown>;
       }
       return null;
     },
     onWindowEvent: (listener) => {
-      const subscribe = raw?.onWindowEvent ?? raw?.windowEvent;
+      const subscribe = raw?.onWindowEvent ?? raw?.WindowEvent ?? raw?.windowEvent;
       if (!subscribe) return () => undefined;
-      return subscribe((event) => {
+      return subscribe.call(raw, (event) => {
         listener(event);
       });
     },
@@ -787,13 +822,72 @@ function createEngineSurfaceBridge(raw: RawEngineSurfaceBridge | undefined): Eng
   };
 }
 
+function normalizeBundledSkillRecords(rawList: unknown): BundledSkillRecord[] {
+  if (!Array.isArray(rawList)) return [];
+  const normalized: BundledSkillRecord[] = [];
+  for (const entry of rawList) {
+    const item = asRecord(entry);
+    const name = stringValue(item.name);
+    if (!name) continue;
+    const skillId = stringValue(item.skillId) ?? name;
+    const description = typeof item.description === "string" ? item.description : "";
+    const creatorType = stringValue(item.creatorType);
+    const source = stringValue(item.source);
+    const updatedAt = stringValue(item.updatedAt);
+    normalized.push({
+      skillId,
+      name,
+      description,
+      ...(creatorType ? { creatorType } : {}),
+      ...(source ? { source } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+    });
+  }
+  return normalized;
+}
+
+function normalizeSkillFileEntries(rawFiles: unknown): Array<{ path: string; content: string }> {
+  if (!Array.isArray(rawFiles)) return [];
+  const normalized: Array<{ path: string; content: string }> = [];
+  for (const entry of rawFiles) {
+    const item = asRecord(entry);
+    const filePath = stringValue(item.path);
+    if (!filePath) continue;
+    normalized.push({
+      path: filePath,
+      content: typeof item.content === "string" ? item.content : "",
+    });
+  }
+  return normalized;
+}
+
+function createSkillsBridge(raw: RawSkillsBridge | undefined): SkillsBridge {
+  return {
+    listSkills: async () =>
+      normalizeBundledSkillRecords(await raw?.listSkills?.().catch(() => [])),
+    listBundledSkills: async () =>
+      normalizeBundledSkillRecords(await raw?.listBundledSkills?.().catch(() => [])),
+    getSkillFiles: async (skillRef) =>
+      normalizeSkillFileEntries(await raw?.getSkillFiles?.(skillRef).catch(() => [])),
+  };
+}
+
 function createTelemetryBridge(raw: RawClaudeTelemetryBridge | undefined): TelemetryBridge {
   return {
     reportRendererMemory: async (...args) => {
+      if (raw?.RendererMemoryReporter?.report) {
+        await raw.RendererMemoryReporter.report(...args);
+        return;
+      }
       const fn = raw?.reportRendererMemory ?? raw?.Telemetry?.reportRendererMemory;
       await fn?.(...args);
     },
     reportPrintCall: async (...args) => {
+      if (raw?.PrintCallReporter?.report) {
+        await raw.PrintCallReporter.report(...args);
+        return;
+      }
       const fn = raw?.reportPrintCall ?? raw?.Telemetry?.reportPrintCall;
       await fn?.(...args);
     },
@@ -896,7 +990,9 @@ function createResourcesBridge(raw: RawClaudeWebBridge["Resources"] | undefined)
       const result = options !== undefined
         ? await raw.searchFileContentsWithOptions?.(query, options).catch(() => [])
         : await raw.searchFileContentsWithOptions?.(query).catch(() => []);
-      return Array.isArray(result) ? result : [];
+      if (Array.isArray(result)) return result;
+      const matches = asRecord(result).matches;
+      return Array.isArray(matches) ? matches : [];
     },
     setFocusedSshTarget: async (target) => {
       await raw.setFocusedSshTarget?.(target);
