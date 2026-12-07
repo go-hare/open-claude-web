@@ -89,6 +89,11 @@ import { resolveDraftPermissionMode, setDraftPermissionMode } from "../codeDraft
 import type { PermissionMode } from "../../../adapters/desktopBridge";
 import { residualQjSubmitDisabled } from "./officialQjComposerGate";
 import { readComposerDraft, useOfficialComposerDraftPersist } from "../officialComposerDraftStore";
+import {
+  dispatchTiptapMeta,
+  getMountedTiptapView,
+  getUsableTiptapCommands,
+} from "../officialTiptapReady";
 import { OfficialSideChatOverlay } from "./OfficialSideChatOverlay";
 import { officialSideChatStore } from "./officialSideChatStore";
 import {
@@ -498,7 +503,7 @@ export function ExistingSessionComposer({
     }
     // Official: ve?.commands.blur() when not bash and not busy.
     try {
-      tiptapEditorRef.current?.commands.blur();
+      getUsableTiptapCommands(tiptapEditorRef.current)?.blur();
     } catch {
       /* destroyed */
     }
@@ -609,7 +614,7 @@ export function ExistingSessionComposer({
   }, [mentionGetProviders, mentionOnSelect, mentionOnStateChange, mentions.mentionsEnabled, slashMenuComponent]);
 
   useEffect(() => {
-    if (!editor || pendingFileMentionsRef.current.length === 0) return;
+    if (!editor || !getMountedTiptapView(editor) || pendingFileMentionsRef.current.length === 0) return;
     const queued = pendingFileMentionsRef.current;
     pendingFileMentionsRef.current = [];
     for (const path of queued) officialInsertCcdFileMention(editor, path);
@@ -617,7 +622,7 @@ export function ExistingSessionComposer({
 
   const insertFileMention = useCallback((path: string) => {
     const ed = tiptapEditorRef.current ?? editor;
-    if (!ed || ed.isDestroyed || !ed.view) {
+    if (!ed || !getMountedTiptapView(ed)) {
       pendingFileMentionsRef.current.push(path);
       return;
     }
@@ -631,11 +636,11 @@ export function ExistingSessionComposer({
    */
   const focusComposerEnd = useCallback(() => {
     const ed = tiptapEditorRef.current ?? editor;
-    if (!ed || ed.isDestroyed) return;
-    if (ed.view?.composing) return;
-    const dom = ed.view?.dom as HTMLElement | undefined;
-    if (dom && document.activeElement === dom) return;
-    if (dom && typeof dom.focus === "function") {
+    const view = getMountedTiptapView(ed);
+    if (!view || view.composing) return;
+    const dom = view.dom as HTMLElement;
+    if (document.activeElement === dom) return;
+    if (typeof dom.focus === "function") {
       try {
         dom.focus({ preventScroll: true });
       } catch {
@@ -643,7 +648,7 @@ export function ExistingSessionComposer({
       }
     }
     try {
-      ed.commands.focus("end");
+      getUsableTiptapCommands(ed)?.focus("end");
     } catch {
       /* destroyed */
     }
@@ -658,8 +663,8 @@ export function ExistingSessionComposer({
   useOfficialTypeToComposer(
     useCallback((key: string) => {
       const ed = tiptapEditorRef.current ?? editor;
-      if (!ed || disabled || ed.isDestroyed || !ed.view) return;
-      if (ed.view.composing) return;
+      const view = getMountedTiptapView(ed);
+      if (!ed || disabled || !view || view.composing) return;
       try {
         ed.chain().insertContent(key).focus("end").run();
       } catch {
@@ -690,7 +695,8 @@ export function ExistingSessionComposer({
 
   useEffect(() => {
     // Official c119: ve?.setEditable(!l)
-    editor?.setEditable(!disabled);
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(!disabled);
   }, [disabled, editor]);
 
   useEffect(() => {
@@ -700,20 +706,20 @@ export function ExistingSessionComposer({
 
   // Bash/chat placeholder string change: nudge decorations (RNt reads placeholderRef).
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
-    editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
+    dispatchTiptapMeta(editor, "addToHistory", false);
   }, [editor, isBashMode]);
 
   // Official Qj keeps the same TipTap instance across A→B. Restore wr(persistKey).text
   // (or empty) instead of always wiping — product used to remount via key=sessionId.
   useLayoutEffect(() => {
-    if (!editor || editor.isDestroyed) return;
+    const commands = getUsableTiptapCommands(editor);
+    if (!editor || !commands) return;
     const next = readComposerDraft(persistKey)?.text ?? "";
     if (!next) {
-      if (!editor.isEmpty) editor.commands.clearContent(true);
+      if (!editor.isEmpty) commands.clearContent(true);
       return;
     }
-    editor.commands.setContent(tiptapDocFromPlainText(next), { emitUpdate: false });
+    commands.setContent(tiptapDocFromPlainText(next), { emitUpdate: false });
   }, [editor, persistKey, sessionRef?.id]);
 
   // Official c119: Ye.current?.focus() once — never re-focus storm mid-IME.
@@ -721,12 +727,16 @@ export function ExistingSessionComposer({
   useEffect(() => {
     if (disabled || sessionAutofocusedRef.current) return;
     if (!editor) return;
-    sessionAutofocusedRef.current = true;
+    let cancelled = false;
+    const timers: number[] = [];
     const run = () => {
-      if (editor.view?.composing) return;
-      const dom = editor.view?.dom as HTMLElement | undefined;
-      if (dom && document.activeElement === dom) return;
-      if (dom) {
+      if (cancelled) return;
+      const view = getMountedTiptapView(editor);
+      if (!view || view.composing) return;
+      sessionAutofocusedRef.current = true;
+      const dom = view.dom as HTMLElement;
+      if (document.activeElement === dom) return;
+      if (typeof dom.focus === "function") {
         try {
           dom.focus({ preventScroll: true });
         } catch {
@@ -734,13 +744,19 @@ export function ExistingSessionComposer({
         }
       }
       try {
-        editor.commands.focus("end");
+        getUsableTiptapCommands(editor)?.focus("end");
       } catch {
         /* ignore */
       }
     };
     run();
-    for (const ms of [50, 150, 400]) window.setTimeout(run, ms);
+    for (const ms of [50, 150, 400]) {
+      timers.push(window.setTimeout(run, ms));
+    }
+    return () => {
+      cancelled = true;
+      for (const id of timers) window.clearTimeout(id);
+    };
   }, [disabled, editor]);
 
   useEffect(() => {
@@ -898,11 +914,12 @@ export function ExistingSessionComposer({
 
   useEffect(() => {
     // Official c119: ve?.setEditable(!l) — disabled prop only.
-    editor?.setEditable(!disabled);
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(!disabled);
   }, [disabled, editor]);
 
   const clearComposer = useCallback(() => {
-    editor?.commands.clearContent(true);
+    getUsableTiptapCommands(editor)?.clearContent(true);
     setText("");
     for (const image of stagedImagesRef.current) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
@@ -1058,7 +1075,8 @@ export function ExistingSessionComposer({
   }, [focusComposerEnd, pendingAnnotationCount, sessionRef?.id]);
 
   const insertSlashCommand = useCallback(() => {
-    editor?.chain().focus("start").insertContent("/").run();
+    if (!editor || !getMountedTiptapView(editor)) return;
+    editor.chain().focus("start").insertContent("/").run();
   }, [editor]);
 
   /**
@@ -1067,7 +1085,7 @@ export function ExistingSessionComposer({
    */
   const attachTextAsContext = useCallback((value: string) => {
     const next = value.trim();
-    if (!next || !editor || editor.isDestroyed) return;
+    if (!next || !editor || !getMountedTiptapView(editor)) return;
     const nodes = next.split("\n").map((line) => {
       const text = `> ${line}`;
       return {
@@ -1082,8 +1100,9 @@ export function ExistingSessionComposer({
 
   /** Official setComposerText / xt — replace editor contents (rewind prefill). */
   const setComposerText = useCallback((value: string) => {
-    if (!editor || editor.isDestroyed) return;
-    editor.commands.setContent(tiptapDocFromPlainText(value), { emitUpdate: true });
+    const commands = getUsableTiptapCommands(editor);
+    if (!editor || !commands) return;
+    commands.setContent(tiptapDocFromPlainText(value), { emitUpdate: true });
     setText(editor.getText());
     focusComposerEnd();
   }, [editor, focusComposerEnd]);

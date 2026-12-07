@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSummary } from "../../../adapters/desktopBridge";
 import type { GetSupportedCommandsRequest, SlashCommand } from "../../../adapters/desktopBridge/types";
 import { filterOfficialSlashCommandItems, OfficialSlashCommandMenuProvider, OfficialSlashCommandPositioner, OfficialSlashInlineFilterHint } from "./OfficialSlashCommandMenu";
+import { getMountedTiptapView } from "../officialTiptapReady";
 import type { OfficialSlashCommandItem, OfficialSlashCommandMenuProps } from "./OfficialSlashTypes";
 import { officialSlashSkillChipContent } from "./OfficialSlashTypes";
 
@@ -30,7 +31,7 @@ export const OfficialEpitaxySlashCommandMenu = memo(function OfficialEpitaxySlas
   rangeRef.current = range;
 
   useEffect(() => {
-    editor.view.dom.focus();
+    getMountedTiptapView(editor)?.dom.focus();
   }, [editor]);
 
   useEffect(() => {

@@ -33,6 +33,12 @@ import { OfficialEpitaxyMentionDropdown } from "./composer/OfficialEpitaxyMentio
 import { useOfficialComposerMentions } from "./composer/useOfficialComposerMentions";
 import { officialInsertCcdFileMention } from "./composer/officialComposerMentionSelect";
 import type { OfficialSshConfigForMentions } from "./composer/officialComposerAgentMentions";
+import {
+  dispatchTiptapMeta,
+  getMountedTiptapView,
+  getUsableTiptapCommands,
+  isTiptapEditorComposing,
+} from "./officialTiptapReady";
 
 export type OfficialPromptEditorHandle = {
   focus: () => void;
@@ -282,11 +288,11 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
       setHasText(false);
       lastParentValueRef.current = "";
       onChangeRef.current("");
-      editorRef.current?.commands.clearContent(true);
+      getUsableTiptapCommands(editorRef.current)?.clearContent(true);
       return true;
     }
     try {
-      editorRef.current?.commands.blur();
+      getUsableTiptapCommands(editorRef.current)?.blur();
     } catch {
       /* destroyed */
     }
@@ -331,12 +337,15 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
     return <OfficialEpitaxySlashCommandMenu {...props} bridge={state.bridge} session={draftSession} sessionRef={draftSessionRef} />;
   }, []);
 
-  const applyPlainText = (editor: Editor, text: string) => {
+  const applyPlainText = (editor: Editor, text: string): boolean => {
+    const commands = getUsableTiptapCommands(editor);
+    if (!commands) return false;
     if (!text) {
-      editor.commands.clearContent(false);
-      return;
+      commands.clearContent(false);
+      return true;
     }
-    editor.commands.setContent(tiptapDocFromPlainText(text), { emitUpdate: false });
+    commands.setContent(tiptapDocFromPlainText(text), { emitUpdate: false });
+    return true;
   };
 
   const editor = useEditor({
@@ -433,7 +442,7 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
   }, [mentionGetProviders, mentionOnSelect, mentionOnStateChange, mentions.mentionsEnabled, slashMenuComponent]);
 
   useEffect(() => {
-    if (!editor || pendingFileMentionsRef.current.length === 0) return;
+    if (!editor || !getMountedTiptapView(editor) || pendingFileMentionsRef.current.length === 0) return;
     const queued = pendingFileMentionsRef.current;
     pendingFileMentionsRef.current = [];
     for (const path of queued) officialInsertCcdFileMention(editor, path);
@@ -442,11 +451,12 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
   useImperativeHandle(ref, () => ({
     focus: () => {
       const ed = editor ?? editorRef.current;
-      const dom = (ed?.view?.dom ?? null) as HTMLElement | null;
+      const view = getMountedTiptapView(ed);
       // Official Pe / aYt O: focus end — never thrash mid-composition.
-      if (ed?.view?.composing) return;
-      if (dom && document.activeElement === dom) return;
-      if (dom && typeof dom.focus === "function") {
+      if (!view || view.composing) return;
+      const dom = view.dom as HTMLElement;
+      if (document.activeElement === dom) return;
+      if (typeof dom.focus === "function") {
         try {
           dom.focus({ preventScroll: true });
         } catch {
@@ -454,19 +464,19 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
         }
       }
       try {
-        ed?.commands.focus("end");
+        getUsableTiptapCommands(ed)?.focus("end");
       } catch {
         /* destroyed */
       }
     },
     getEditor: () => {
       const ed = editor ?? editorRef.current;
-      if (!ed || ed.isDestroyed || !ed.view) return null;
+      if (!ed || !getMountedTiptapView(ed)) return null;
       return ed;
     },
     insertSlashCommand: () => {
       const ed = editor ?? editorRef.current;
-      if (!ed || ed.isDestroyed || !ed.view) return;
+      if (!ed || !getMountedTiptapView(ed)) return;
       try {
         ed.chain().focus("start").insertContent("/").run();
       } catch {
@@ -475,7 +485,7 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
     },
     insertFileMention: (path: string) => {
       const ed = editor ?? editorRef.current;
-      if (!ed || ed.isDestroyed || !ed.view) {
+      if (!ed || !getMountedTiptapView(ed)) {
         pendingFileMentionsRef.current.push(path);
         return;
       }
@@ -483,8 +493,8 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
     },
     insertText: (text: string) => {
       const ed = editor ?? editorRef.current;
-      if (!ed || !text || ed.isDestroyed || !ed.view) return;
-      if (ed.view.composing) return;
+      const view = getMountedTiptapView(ed);
+      if (!ed || !text || !view || view.composing) return;
       try {
         ed.chain().insertContent(text).focus("end").run();
       } catch {
@@ -493,7 +503,7 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
     },
     setText: (text: string) => {
       const ed = editor ?? editorRef.current;
-      if (!ed) {
+      if (!ed || !getUsableTiptapCommands(ed)) {
         pendingTextRef.current = text;
         return;
       }
@@ -509,7 +519,7 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
       const ed = editor ?? editorRef.current;
       pendingTextRef.current = null;
       userEditedRef.current = false;
-      ed?.commands.clearContent(false);
+      getUsableTiptapCommands(ed)?.clearContent(false);
       hasTextRef.current = false;
       setHasText(false);
       lastParentValueRef.current = "";
@@ -518,7 +528,8 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
 
   useEffect(() => {
     // Official c119: ve?.setEditable(!l)
-    editor?.setEditable(!disabled);
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(!disabled);
   }, [disabled, editor]);
 
   useEffect(() => {
@@ -528,14 +539,14 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
 
   // Official vTt: g.current = a; dispatch placeholderUpdate meta (not full setContent).
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
-    if (editor.view?.composing) return;
-    editor.view.dispatch(editor.state.tr.setMeta("placeholderUpdate", true));
+    if (isTiptapEditorComposing(editor)) return;
+    dispatchTiptapMeta(editor, "placeholderUpdate", true);
   }, [editor, isBashMode, placeholder]);
 
   // Official aYt: pending setText once editor mounts.
   useEffect(() => {
     if (!editor || pendingTextRef.current === null) return;
+    if (!getUsableTiptapCommands(editor)) return;
     const text = pendingTextRef.current;
     pendingTextRef.current = null;
     userEditedRef.current = false;
@@ -554,13 +565,14 @@ export const OfficialPromptEditor = forwardRef<OfficialPromptEditorHandle, Offic
    * Never setContent on every keystroke (that is product invent and IME-hostile).
    */
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
+    const commands = getUsableTiptapCommands(editor);
+    if (!editor || !commands) return;
     if (value === lastParentValueRef.current) return;
-    if (editor.view?.composing) return;
+    if (isTiptapEditorComposing(editor)) return;
 
     // Clear after send / Escape handled parent-side.
     if (value === "") {
-      if (!editor.isEmpty) editor.commands.clearContent(false);
+      if (!editor.isEmpty) commands.clearContent(false);
       userEditedRef.current = false;
       hasTextRef.current = false;
       setHasText(false);

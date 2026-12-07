@@ -4,6 +4,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import { Icon } from "../../../shell/icons";
+import { getMountedTiptapView } from "../officialTiptapReady";
 import type { OfficialSlashCommandItem } from "./OfficialSlashTypes";
 
 function cx(...values: Array<string | false | null | undefined>) {
@@ -478,11 +479,12 @@ export function OfficialSlashInlineFilterHint({ editor, query }: { editor: Edito
   const [fontStyle, setFontStyle] = useState<Pick<CSSStyleDeclaration, "fontSize" | "fontFamily" | "lineHeight"> | undefined>();
   const hintRef = useRef<HTMLSpanElement | null>(null);
   useLayoutEffect(() => {
-    if (!editor || !hintRef.current) {
+    const view = getMountedTiptapView(editor);
+    if (!view || !hintRef.current) {
       setVisible(false);
       return;
     }
-    const style = getComputedStyle(editor.view.dom);
+    const style = getComputedStyle(view.dom);
     setFontStyle({ fontSize: style.fontSize, fontFamily: style.fontFamily, lineHeight: style.lineHeight });
     const { from } = editor.state.selection;
     if (from < editor.state.doc.content.size - 2) {
@@ -490,14 +492,14 @@ export function OfficialSlashInlineFilterHint({ editor, query }: { editor: Edito
       setVisible(false);
       return;
     }
-    const coords = editor.view.coordsAtPos(from);
+    const coords = view.coordsAtPos(from);
     if (!coords) {
       setVisible(false);
       return;
     }
     const left = coords.left + 2;
     setPosition({ top: coords.top + (coords.bottom - coords.top) / 2, left });
-    const parent = editor.view.dom.parentElement;
+    const parent = view.dom.parentElement;
     if (parent) {
       const parentRect = parent.getBoundingClientRect();
       const width = hintRef.current.offsetWidth;
