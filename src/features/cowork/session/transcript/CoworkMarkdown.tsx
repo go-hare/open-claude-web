@@ -18,6 +18,7 @@ export type CoworkMarkdownProfile = "assistant" | "human";
 
 type CoworkMarkdownTreeProps = CoworkMarkdownCallbacks & {
   headingLevelOffset?: number;
+  isStreaming?: boolean;
   profile: CoworkMarkdownProfile;
   root: Root;
   source: string;
@@ -26,6 +27,7 @@ type CoworkMarkdownTreeProps = CoworkMarkdownCallbacks & {
 type RenderContext = CoworkMarkdownCallbacks & {
   definitions: Map<string, string>;
   headingLevelOffset: number;
+  isStreaming: boolean;
   profile: CoworkMarkdownProfile;
   source: string;
 };
@@ -46,17 +48,18 @@ export function parseCoworkMarkdown(source: string): Root {
 export function CoworkMarkdown({ isStreaming = false, text }: { isStreaming?: boolean; text: string }) {
   const root = useMemo(() => parseCoworkMarkdown(text), [text]);
   const parts = isStreaming ? partitionCoworkMarkdown(root, text) : { committed: [root], frontier: null };
-  return <>{parts.committed.map((chunk, index) => <CoworkMarkdownTree key={index} profile="assistant" root={chunk} source={text} />)}{parts.frontier ? <CoworkMarkdownTree profile="assistant" root={parts.frontier} source={text} /> : null}</>;
+  return <>{parts.committed.map((chunk, index) => <CoworkMarkdownTree key={index} profile="assistant" root={chunk} source={text} />)}{parts.frontier ? <CoworkMarkdownTree isStreaming={isStreaming} profile="assistant" root={parts.frontier} source={text} /> : null}</>;
 }
 
 export function renderCoworkInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
   return [<CoworkMarkdown key={keyPrefix} text={text} />];
 }
-export function CoworkMarkdownTree({ headingLevelOffset = 0, profile, root, source, ...callbacks }: CoworkMarkdownTreeProps) {
+export function CoworkMarkdownTree({ headingLevelOffset = 0, isStreaming = false, profile, root, source, ...callbacks }: CoworkMarkdownTreeProps) {
   const context: RenderContext = {
     ...callbacks,
     definitions: collectDefinitions(root),
     headingLevelOffset,
+    isStreaming,
     profile,
     source,
   };
@@ -115,7 +118,7 @@ function renderBlock(node: RootContent, key: string, context: RenderContext): Re
       context.profile === "assistant"
       && isOfficialMermaidMarkdownLanguage(node.lang ?? undefined)
     ) {
-      return <OfficialMermaidHit key={key} source={node.value} />;
+      return <OfficialMermaidHit isStreaming={context.isStreaming} key={key} source={node.value} />;
     }
     return <pre className={node.lang ? `language-${node.lang}` : undefined} key={key}><code>{node.value}</code></pre>;
   }

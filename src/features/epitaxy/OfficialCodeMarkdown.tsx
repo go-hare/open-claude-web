@@ -13,6 +13,7 @@ import {
   Fragment,
   isValidElement,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -75,16 +76,22 @@ import "katex/dist/katex.min.css";
  *   langSettled already gated by Alluvium code variant;
  *   search_tree → Ex; else ab (Pierre) / mermaid product delta.
  */
-function renderOfficialCodeAlluviumFence(block: AlluviumFenceBlock) {
+function renderOfficialCodeAlluviumFence(block: AlluviumFenceBlock, isStreaming = false) {
   const lang = block.lang
     ? (OFFICIAL_MD_LANG_ALIAS[block.lang.toLowerCase()] ?? block.lang)
     : "text";
   if (lang === officialSearchTreeLanguage || block.lang === officialSearchTreeLanguage) {
     return <OfficialSearchTree content={block.code} />;
   }
-  // Residual hit: div.mb-2 > eit (OfficialMermaidHit).
+  // Official c9e4d0c57:EpitaxyMermaidFence via OfficialMermaidHit.
   if (isOfficialMermaidMarkdownLanguage(lang)) {
-    return <OfficialMermaidHit source={block.code} />;
+    return (
+      <OfficialMermaidHit
+        source={block.code}
+        isStreaming={isStreaming}
+        codeBlock={<OfficialAssistantCodeFence language={lang} text={block.code} />}
+      />
+    );
   }
   return <OfficialAssistantCodeFence language={lang} text={block.code} />;
 }
@@ -152,6 +159,10 @@ export function OfficialCodeMarkdown({
   );
   // Official: o = r || (0 === i.length ? a : "")
   const frontier = streamingChunk || (completedChunks.length === 0 ? normalized : "");
+  const renderAlluviumFence = useCallback(
+    (block: AlluviumFenceBlock) => renderOfficialCodeAlluviumFence(block, isStreaming),
+    [isStreaming],
+  );
 
   if (alluviumEnabled) {
     return (
@@ -167,7 +178,7 @@ export function OfficialCodeMarkdown({
               className="contents"
               dataAlluvium
               isStreaming={isStreaming}
-              renderFence={renderOfficialCodeAlluviumFence}
+              renderFence={renderAlluviumFence}
               sessionId={sessionId}
               text={normalized}
               variant="code"
@@ -435,9 +446,15 @@ function OfficialMarkdownPre({ children }: { children?: ReactNode }) {
     const lang = props.className
       ? parseLanguageClass(props.className)
       : "text";
-    // Residual index hit (not c119 mb): mermaid → div.mb-2 > eit.
+    // Official c9e4d0c57:EpitaxyMermaidFence via OfficialMermaidHit.
     if (isOfficialMermaidMarkdownLanguage(lang)) {
-      return <OfficialMermaidHit source={raw} />;
+      return (
+        <OfficialMermaidHit
+          source={raw}
+          isStreaming={isStreaming}
+          codeBlock={<OfficialAssistantCodeFence language={lang} text={raw} />}
+        />
+      );
     }
     if (lang === officialSearchTreeLanguage) {
       return <OfficialSearchTree content={raw} />;

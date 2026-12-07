@@ -12,6 +12,7 @@ import {
   useOfficialCodeSessionBucket,
 } from "./officialCodeSessionStore";
 import { OfficialSpinner } from "./OfficialWorkingStatus";
+import { OfficialWorkflowTaskCard } from "./OfficialWorkflowTaskCard";
 import {
   officialTaskKind,
   officialTaskRowCanExpand,
@@ -148,14 +149,31 @@ export function OfficialTasksPane({
     [bridge, echoTaskStopped, errors, sessionRef.id],
   );
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="flex flex-col gap-g6 px-p7 py-p7">
+    <div className="h-full overflow-y-auto scroll-py-2.5">
+      <div className="flex flex-col gap-[16px] px-2.5 py-2.5 min-w-[220px]">
         {running.length === 0 && finished.length === 0 ? (
           <OfficialTasksEmpty />
         ) : (
           <>
-            <OfficialTaskSection actions={actions} heading={emptyText.running} nowMs={nowMs} onStop={bridge.stopTask ? stopTask : undefined} sessionId={sessionRef.id} tasks={running} />
-            <OfficialTaskSection actions={actions} heading={emptyText.completed} nowMs={nowMs} sessionId={sessionRef.id} tasks={finished} />
+            <OfficialTaskSection
+              actions={actions}
+              bridge={bridge}
+              heading={emptyText.running}
+              nowMs={nowMs}
+              onStop={bridge.stopTask ? stopTask : undefined}
+              sessionId={sessionRef.id}
+              tasks={running}
+            />
+            <OfficialTaskSection
+              actions={actions}
+              bridge={bridge}
+              collapsible
+              defaultCollapsed={running.length > 0}
+              heading={emptyText.completed}
+              nowMs={0}
+              sessionId={sessionRef.id}
+              tasks={finished}
+            />
           </>
         )}
       </div>
@@ -175,6 +193,9 @@ function OfficialTasksEmpty() {
 
 const OfficialTaskSection = memo(function OfficialTaskSection({
   actions,
+  bridge,
+  collapsible = false,
+  defaultCollapsed = false,
   heading,
   nowMs,
   onStop,
@@ -182,21 +203,69 @@ const OfficialTaskSection = memo(function OfficialTaskSection({
   tasks,
 }: {
   actions?: OfficialTasksPaneActions | null;
+  bridge?: LocalSessionsBridge;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
   heading: string;
   nowMs: number;
   onStop?: (taskId: string) => void;
   sessionId: string;
   tasks: OfficialBackgroundTask[];
 }) {
+  const [override, setOverride] = useState<{ sessionId: string; collapsed: boolean } | null>(null);
+  const collapsedOverride = override?.sessionId === sessionId ? override.collapsed : null;
+  const collapsed = collapsible ? (collapsedOverride ?? defaultCollapsed) : false;
+
   if (tasks.length === 0) return null;
   return (
-    <section className="flex flex-col gap-g3">
-      <h3 className="text-footnote text-t6">{heading}</h3>
-      {tasks.map((task) => (
-        <div key={task.taskId}>
-          <OfficialTaskCard actions={actions} nowMs={nowMs} onStop={onStop} sessionId={sessionId} task={task} />
+    <section className="flex flex-col gap-sm">
+      <div className="flex">
+        <h3 className="text-footnote text-muted">
+          {collapsible ? (
+            <button
+              type="button"
+              onClick={() => setOverride({ sessionId, collapsed: !collapsed })}
+              aria-expanded={!collapsed}
+              className="flex items-center gap-1 focus-visible:outline-hidden hide-focus-ring focus-visible:shadow-focus rounded-[3px] hover:text-secondary"
+            >
+              <span>{heading}</span>
+              <span>{tasks.length}</span>
+              <Icon
+                name="CaretRight"
+                size="xs"
+                className={`transition-transform duration-fast motion-reduce:transition-none ${collapsed ? "" : "rotate-90"}`}
+              />
+            </button>
+          ) : (
+            heading
+          )}
+        </h3>
+      </div>
+      {collapsed ? null : (
+        <div className="flex flex-col gap-1">
+          {tasks.map((task) => (
+            <div key={task.taskId} className="contents" data-task-id={task.taskId}>
+              {task.taskType === "local_workflow" ? (
+                <OfficialWorkflowTaskCard
+                  bridge={bridge}
+                  nowMs={task.status === "running" ? nowMs : 0}
+                  onStop={onStop}
+                  sessionId={sessionId}
+                  task={task}
+                />
+              ) : (
+                <OfficialTaskCard
+                  actions={actions}
+                  nowMs={task.status === "running" ? nowMs : 0}
+                  onStop={onStop}
+                  sessionId={sessionId}
+                  task={task}
+                />
+              )}
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </section>
   );
 });
@@ -321,7 +390,6 @@ function OfficialTaskExpandedBody({ task }: { task: OfficialBackgroundTask }) {
       {!output && !summary && isBash && !task.outputFile && settled ? (
         <div className="text-footnote text-muted">{emptyText.noOutputCaptured}</div>
       ) : null}
-      {task.workflowProgress?.length ? <OfficialWorkflowProgress progress={task.workflowProgress} /> : null}
     </div>
   );
 }
@@ -341,32 +409,5 @@ function OfficialTaskStatusLabel({ task }: { task: OfficialBackgroundTask }) {
   if (task.status === "completed") return <>{emptyText.completed}</>;
   if (task.status === "failed") return <>{emptyText.failed}</>;
   return <>{emptyText.stopped}</>;
-}
-
-function OfficialWorkflowProgress({ progress }: { progress: NonNullable<OfficialBackgroundTask["workflowProgress"]> }) {
-  return (
-    <ul className="flex flex-col gap-g2">
-      {progress.map((item) =>
-        item.type === "workflow_phase" ? (
-          <li className="text-footnote text-t7 pt-p6 pb-p2 first:pt-0" key={`phase-${item.index}`}>
-            {item.title}
-          </li>
-        ) : (
-          <li className="-ml-[calc(12px+var(--g3))] flex items-center gap-g3 text-footnote text-t6" key={`agent-${item.index}`}>
-            <span className="flex w-[12px] shrink-0 translate-y-px justify-center">
-              {item.state === "done" ? (
-                <Icon name="CircleCheck" size="xs" />
-              ) : item.state === "error" ? (
-                <Icon name="XCrossCloseMedium" size="xs" className="text-extended-pink" />
-              ) : (
-                <OfficialSpinner animate={item.state !== "start"} size="m" />
-              )}
-            </span>
-            <span className="truncate">{item.label}</span>
-          </li>
-        ),
-      )}
-    </ul>
-  );
 }
 

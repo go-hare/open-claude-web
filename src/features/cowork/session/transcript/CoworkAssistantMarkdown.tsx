@@ -3,7 +3,7 @@
  * Gates: claude_ai_alluvium_main, claudeai_streaming_fade_in_main — dynamic only, no static fake defaults.
  * Progressive path uses official Le/Oe line chunker (not AST frontier).
  */
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import {
   isOfficialMermaidMarkdownLanguage,
   OfficialMermaidHit,
@@ -72,6 +72,11 @@ export function CoworkAssistantMarkdown(props: CoworkAssistantMarkdownProps) {
     if (onCodeDetected && hasCoworkMarkdownNode(root, new Set(["code", "inlineCode"]))) onCodeDetected();
   }, [onCodeDetected, root]);
 
+  const renderAlluviumFence = useCallback(
+    (block: AlluviumFenceBlock) => renderCoworkAlluviumFence(block, isStreaming),
+    [isStreaming],
+  );
+
   if (alluviumEnabled) {
     // Official ProgressiveStandardMarkDown → AlluviumMarkDown (`be` / `ae` / `ve`).
     // Product delta: renderFence injects Code eit MermaidIframe (not residual yP SVG).
@@ -83,7 +88,7 @@ export function CoworkAssistantMarkdown(props: CoworkAssistantMarkdownProps) {
         onCodeDetected={onCodeDetected}
         onLinkClick={props.onLinkClick}
         onLinkDetected={props.onLinkDetected}
-        renderFence={renderCoworkAlluviumFence}
+        renderFence={renderAlluviumFence}
         text={text}
       />
     );
@@ -93,7 +98,13 @@ export function CoworkAssistantMarkdown(props: CoworkAssistantMarkdownProps) {
     // Official: single StandardMarkdown with useStreamingFadeIn:true (fade CSS path).
     return (
       <div className={className} data-streaming-fade={isStreaming || undefined}>
-        <CoworkMarkdownTree {...treeProps(props, headingLevelOffset)} profile="assistant" root={root} source={text} />
+        <CoworkMarkdownTree
+          {...treeProps(props, headingLevelOffset)}
+          isStreaming={isStreaming}
+          profile="assistant"
+          root={root}
+          source={text}
+        />
       </div>
     );
   }
@@ -128,6 +139,7 @@ export function CoworkAssistantMarkdown(props: CoworkAssistantMarkdownProps) {
         return (
           <CoworkMarkdownTree
             {...treeProps(props, headingLevelOffset)}
+            isStreaming={isStreaming}
             profile="assistant"
             root={parseCoworkMarkdown(streamText)}
             source={streamText}
@@ -152,10 +164,10 @@ function treeProps(props: CoworkAssistantMarkdownProps, headingLevelOffset: numb
  * Product fence inject for Cowork alluvium (ye residual has plain pre only).
  * Aligns mermaid fences with Code hit→eit OfficialMermaidDiagramCard; other langs stay residual pre.
  */
-function renderCoworkAlluviumFence(block: AlluviumFenceBlock) {
+function renderCoworkAlluviumFence(block: AlluviumFenceBlock, isStreaming: boolean) {
   // Residual hit: div.mb-2 > eit.
   if (isOfficialMermaidMarkdownLanguage(block.lang ?? undefined)) {
-    return <OfficialMermaidHit source={block.code} />;
+    return <OfficialMermaidHit isStreaming={isStreaming} source={block.code} />;
   }
   return (
     <pre className={block.lang ? `language-${block.lang}` : undefined}>

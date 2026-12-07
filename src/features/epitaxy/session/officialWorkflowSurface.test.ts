@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { OfficialBackgroundTask } from "./officialTasksAndPlan";
+import { OfficialWorkflowSurfaceCard } from "./OfficialWorkflowSurfaceCard";
 import {
   extractOfficialWorkflowSurface,
   isOfficialWorkflowTool,
@@ -89,5 +93,221 @@ describe("OfficialWorkflowSurfaceCard C0e residual lock", () => {
     expect(card).not.toContain("Spinner");
     expect(card).not.toContain("openTasksPaneAtTask");
     expect(OFFICIAL_WORKFLOW_SOURCE_CD5A).toBe("cd5a31703-B4nKQMBN.js");
+  });
+});
+
+describe("OfficialWorkflowSurfaceCard C0e / E1 live task rendering", () => {
+  it("renders Starting workflow + pulsing ghost cell for pre-launch standalone Workflow without task", () => {
+    const html = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        onOpenTasks: () => undefined,
+        tool: {
+          id: "toolu_prelaunch",
+          input: { description: "Audit visual parity" },
+          name: "Workflow",
+          status: "running",
+        },
+      }),
+    );
+
+    expect(html).toContain('data-official-source="cd5a31703-B4nKQMBN.js:C0e"');
+    expect(html).toContain("Audit visual parity");
+    expect(html).toContain("Starting workflow");
+    expect(html).toContain("epitaxy-agent-cell--ghost");
+    expect(html).toContain('data-cell="ghost"');
+    expect(html).toContain("repeat(auto-fill, 6px)");
+    expect(html).toContain("max-height:62px");
+    expect(html).toContain("grid w-full overflow-hidden");
+    expect(html).toContain('aria-label="Waiting for agents to start"');
+    expect(html).not.toContain("epitaxy-agent-cell--done");
+    expect(html).not.toMatch(/>\d+<\/span> agents?/);
+  });
+
+  it("renders live Workflow footnote, 3 agents count, elapsed duration, dot matrix cells, and ghost cell when running task is provided", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.parse("2026-12-06T12:01:05.000Z");
+      vi.setSystemTime(now);
+      const startedAt = now - 65_000;
+
+      const task: OfficialBackgroundTask = {
+        taskId: "wf-live-1",
+        taskType: "local_workflow",
+        toolUseId: "toolu_live_1",
+        index: 0,
+        status: "running",
+        description: "Fallback task title",
+        startedAt,
+        workflowProgress: [
+          { type: "workflow_phase", index: 0, title: "Gold" },
+          { type: "workflow_phase", index: 1, title: "Local" },
+          {
+            type: "workflow_agent",
+            index: 0,
+            label: "gold:inspector",
+            state: "done",
+            phaseIndex: 0,
+          },
+          {
+            type: "workflow_agent",
+            index: 1,
+            label: "local:renderer",
+            state: "progress",
+            phaseIndex: 1,
+            startedAt: now - 15_000,
+            lastProgressAt: now - 2_000,
+          },
+          {
+            type: "workflow_agent",
+            index: 2,
+            label: "local:selection",
+            state: "error",
+            phaseIndex: 1,
+            error: "Timed out",
+          },
+        ],
+      };
+
+      const html = renderToStaticMarkup(
+        createElement(OfficialWorkflowSurfaceCard, {
+          onOpenTasks: () => undefined,
+          task,
+          tool: {
+            id: "toolu_live_1",
+            input: {},
+            name: "Workflow",
+            status: "running",
+          },
+        }),
+      );
+
+      expect(html).toContain('data-official-source="cd5a31703-B4nKQMBN.js:C0e"');
+      expect(html).toContain("Fallback task title");
+      expect(html).toContain('data-intl-id="pv1lF7n7cd">Workflow</span>');
+      expect(html).not.toContain("Starting workflow");
+      expect(html).toContain('<span class="text-secondary">3</span> agents');
+      expect(html).toContain("1m 5s");
+      expect(html).toContain("epitaxy-agent-cell--done");
+      expect(html).toContain("epitaxy-agent-cell--running");
+      expect(html).toContain("epitaxy-agent-cell--error");
+      expect(html).toContain("epitaxy-agent-cell--ghost");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("switches from compact card to settled Ran workflow row when task is completed, failed, or stopped", () => {
+    const baseTool = {
+      id: "toolu_settled",
+      input: { description: "Nightly parity sweep" },
+      name: "Workflow",
+      status: "running",
+    };
+
+    const completedHtml = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        task: {
+          taskId: "wf-done",
+          taskType: "local_workflow",
+          toolUseId: "toolu_settled",
+          index: 0,
+          status: "completed",
+          description: "Nightly parity sweep",
+        },
+        tool: baseTool,
+      }),
+    );
+    expect(completedHtml).toContain('data-official-source="cd5a31703-B4nKQMBN.js:E1"');
+    expect(completedHtml).toContain("Ran workflow");
+    expect(completedHtml).toContain("Nightly parity sweep");
+    expect(completedHtml).not.toContain("Failed");
+    expect(completedHtml).not.toContain("Stopped");
+    expect(completedHtml).not.toContain("epitaxy-agent-cell--ghost");
+
+    const failedHtml = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        task: {
+          taskId: "wf-fail",
+          taskType: "local_workflow",
+          toolUseId: "toolu_settled",
+          index: 0,
+          status: "failed",
+          description: "Nightly parity sweep",
+        },
+        tool: baseTool,
+      }),
+    );
+    expect(failedHtml).toContain('data-official-source="cd5a31703-B4nKQMBN.js:E1"');
+    expect(failedHtml).toContain("Ran workflow");
+    expect(failedHtml).toContain('data-intl-id="vXCeIi67rj">Failed</span>');
+    expect(failedHtml).not.toContain("epitaxy-agent-cell--ghost");
+
+    const stoppedHtml = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        task: {
+          taskId: "wf-stop",
+          taskType: "local_workflow",
+          toolUseId: "toolu_settled",
+          index: 0,
+          status: "stopped",
+          description: "Nightly parity sweep",
+        },
+        tool: baseTool,
+      }),
+    );
+    expect(stoppedHtml).toContain('data-official-source="cd5a31703-B4nKQMBN.js:E1"');
+    expect(stoppedHtml).toContain("Ran workflow");
+    expect(stoppedHtml).toContain('data-intl-id="1LBny5MvRa">Stopped</span>');
+    expect(stoppedHtml).not.toContain("epitaxy-agent-cell--ghost");
+  });
+
+  it("renders settled Failed row when tool.isError is true even if a stale running task is passed", () => {
+    const staleRunningTask: OfficialBackgroundTask = {
+      taskId: "wf-stale-running",
+      taskType: "local_workflow",
+      toolUseId: "toolu_errored",
+      index: 0,
+      status: "running",
+      description: "Deploy parity check",
+      startedAt: Date.now() - 10_000,
+    };
+
+    const isErrorHtml = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        onOpenTasks: () => undefined,
+        task: staleRunningTask,
+        tool: {
+          id: "toolu_errored",
+          input: { description: "Deploy parity check" },
+          isError: true,
+          name: "Workflow",
+          status: "running",
+        },
+      }),
+    );
+
+    expect(isErrorHtml).toContain('data-official-source="cd5a31703-B4nKQMBN.js:E1"');
+    expect(isErrorHtml).toContain("Ran workflow");
+    expect(isErrorHtml).toContain("Deploy parity check");
+    expect(isErrorHtml).toContain('data-intl-id="vXCeIi67rj">Failed</span>');
+    expect(isErrorHtml).not.toContain('data-official-source="cd5a31703-B4nKQMBN.js:C0e"');
+    expect(isErrorHtml).not.toContain("epitaxy-agent-cell--ghost");
+
+    const errorStatusHtml = renderToStaticMarkup(
+      createElement(OfficialWorkflowSurfaceCard, {
+        onOpenTasks: () => undefined,
+        task: staleRunningTask,
+        tool: {
+          id: "toolu_errored",
+          input: { description: "Deploy parity check" },
+          name: "Workflow",
+          status: "error",
+        },
+      }),
+    );
+
+    expect(errorStatusHtml).toContain('data-official-source="cd5a31703-B4nKQMBN.js:E1"');
+    expect(errorStatusHtml).toContain('data-intl-id="vXCeIi67rj">Failed</span>');
+    expect(errorStatusHtml).not.toContain('data-official-source="cd5a31703-B4nKQMBN.js:C0e"');
   });
 });

@@ -8,8 +8,21 @@
  * Click → optional `onOpenTasks` (coordinator `actions.openTasks`). No task-id deep-link.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../../shell/icons";
+import {
+  effectiveWorkflowAgentState,
+  formatOfficialWorkflowDuration,
+  groupOfficialWorkflowProgress,
+  type OfficialBackgroundTask,
+  type OfficialWorkflowCounts,
+} from "./officialTasksAndPlan";
 import {
   extractOfficialWorkflowSurface,
   officialWorkflowCompactFootnote,
@@ -17,6 +30,16 @@ import {
   officialWorkflowViewLabel,
   type OfficialWorkflowSurfaceTool,
 } from "./officialWorkflowSurface";
+import { WorkflowAgentCount, WorkflowAgentMatrix } from "./OfficialWorkflowTaskCard";
+
+const EMPTY_WORKFLOW_COUNTS: OfficialWorkflowCounts = {
+  done: 0,
+  running: 0,
+  stalled: 0,
+  error: 0,
+  pending: 0,
+  total: 0,
+};
 
 /** cd5a `y1` = `group/tool my-[6px] ${Ay}`; Ay = c425 `R`/`p` (`pl-lg py-2.5`). */
 const C0E_Y1 =
@@ -30,32 +53,44 @@ const E1_ROW =
 export function OfficialWorkflowSurfaceCard({
   inGroup = false,
   onOpenTasks,
+  task,
   tool,
 }: {
   inGroup?: boolean;
   onOpenTasks?: () => void;
+  task?: OfficialBackgroundTask;
   tool: OfficialWorkflowSurfaceTool;
 }): ReactNode | null {
   const model = extractOfficialWorkflowSurface(tool, inGroup);
   if (!model) return null;
 
-  if (model.compact) {
+  const hasTask = task !== undefined;
+  const isPreLaunch = hasTask ? false : model.isPreLaunch;
+  const status = model.failed ? "failed" : hasTask ? task.status : model.status;
+  const running = status === "running";
+  const failed = status === "failed";
+  const stopped = status === "stopped";
+  const compact = hasTask ? !inGroup && running : model.compact;
+  const title = model.title || (task?.description ?? "");
+
+  if (compact) {
     return (
       <OfficialWorkflowC0e
-        isPreLaunch={model.isPreLaunch}
+        isPreLaunch={isPreLaunch}
         onOpen={onOpenTasks}
-        title={model.title}
+        task={task}
+        title={title}
       />
     );
   }
 
-  const verb = officialWorkflowSettledVerb(model.running);
-  const shine = model.running && !model.failed;
-  const badge = model.stopped ? (
+  const verb = officialWorkflowSettledVerb(running);
+  const shine = running && !failed;
+  const badge = stopped ? (
     <span className="shrink-0 text-body text-secondary" data-intl-id="1LBny5MvRa">
       Stopped
     </span>
-  ) : model.failed ? (
+  ) : failed ? (
     <span className="shrink-0 text-body text-danger" data-intl-id="vXCeIi67rj">
       Failed
     </span>
@@ -64,13 +99,13 @@ export function OfficialWorkflowSurfaceCard({
   return (
     <div className={E1_ROW} data-official-source="cd5a31703-B4nKQMBN.js:E1">
       <span
-        className={`shrink-0 text-body ${model.failed ? "text-danger" : model.running ? "text-primary" : "text-secondary"}${shine ? " epitaxy-text-shine" : ""}`}
-        data-intl-id={model.running ? "5ERbNHcYuQ" : "cvADfWAsqS"}
+        className={`shrink-0 text-body ${failed ? "text-danger" : running ? "text-primary" : "text-secondary"}${shine ? " epitaxy-text-shine" : ""}`}
+        data-intl-id={running ? "5ERbNHcYuQ" : "cvADfWAsqS"}
       >
         {verb.text}
       </span>
-      {model.title !== "" ? (
-        <span className="text-body text-secondary truncate min-w-0">{model.title}</span>
+      {title !== "" ? (
+        <span className="text-body text-secondary truncate min-w-0">{title}</span>
       ) : null}
       {badge}
     </div>
@@ -80,12 +115,45 @@ export function OfficialWorkflowSurfaceCard({
 function OfficialWorkflowC0e({
   isPreLaunch,
   onOpen,
+  task,
   title,
 }: {
   isPreLaunch: boolean;
   onOpen?: () => void;
+  task?: OfficialBackgroundTask;
   title: string;
 }): ReactNode {
+  const isLiveRunning = Boolean(task && task.status === "running");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isLiveRunning) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isLiveRunning]);
+
+  const grouped = useMemo(
+    () =>
+      groupOfficialWorkflowProgress(task?.workflowProgress, {
+        now: nowMs,
+        settled: false,
+      }),
+    [task?.workflowProgress, nowMs],
+  );
+
+  const agentsWithState = useMemo(() => {
+    if (!grouped) return [];
+    return grouped.phases.flatMap((phase) =>
+      phase.agents.map((agent) => ({
+        label: agent.label,
+        state: effectiveWorkflowAgentState(agent, { now: nowMs }),
+      })),
+    );
+  }, [grouped, nowMs]);
+
   const hasTitle = title !== "";
   const footnote = officialWorkflowCompactFootnote(isPreLaunch);
   const clickable = onOpen !== undefined;
@@ -106,6 +174,7 @@ function OfficialWorkflowC0e({
       ) : null}
       <span
         className={`flex min-w-0 items-center gap-md text-footnote text-muted tabular-nums ${hasTitle ? "" : "pb-0.75"}`}
+        style={{ minHeight: "var(--cds-leading-body)" }}
       >
         <span
           className={`shrink-0 text-secondary${!hasTitle ? " epitaxy-text-shine" : ""}`}
@@ -113,6 +182,25 @@ function OfficialWorkflowC0e({
         >
           {footnote.text}
         </span>
+        {grouped && grouped.counts.total > 0 ? (
+          <span className="shrink-0">
+            <WorkflowAgentCount counts={grouped.counts} muted={false} />
+          </span>
+        ) : null}
+        {task?.startedAt !== undefined ? (
+          <span className="shrink-0 tabular-nums">
+            {formatOfficialWorkflowDuration(Math.max(0, nowMs - task.startedAt))}
+          </span>
+        ) : null}
+      </span>
+      <span className="block pt-sm pb-0.5">
+        <WorkflowAgentMatrix
+          agents={agentsWithState}
+          anticipate
+          counts={grouped?.counts ?? EMPTY_WORKFLOW_COUNTS}
+          maxRows={8}
+          wrap
+        />
       </span>
     </span>
   );

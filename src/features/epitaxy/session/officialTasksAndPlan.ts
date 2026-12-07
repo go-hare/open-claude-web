@@ -15,6 +15,59 @@ import type { ChatMessage, SessionSummary } from "../../../adapters/desktopBridg
 
 export type OfficialTaskStatus = "completed" | "failed" | "running" | "stopped";
 
+export type OfficialWorkflowAgentWireState = "done" | "error" | "pending" | "progress" | "running" | "start";
+export type OfficialWorkflowAgentEffectiveState = "done" | "error" | "pending" | "running" | "stalled";
+export type OfficialWorkflowPhaseStatus = "done" | "error" | "notRun" | "pending" | "running";
+
+export type OfficialWorkflowPhaseItem = {
+  type: "workflow_phase";
+  index: number;
+  title: string;
+};
+
+export type OfficialWorkflowAgentItem = {
+  type: "workflow_agent";
+  index: number;
+  label: string;
+  state: OfficialWorkflowAgentWireState;
+  phaseIndex?: number;
+  phaseTitle?: string;
+  model?: string;
+  tokens?: number;
+  durationMs?: number;
+  startedAt?: number;
+  lastProgressAt?: number;
+  error?: string;
+};
+
+export type OfficialWorkflowProgressItem = OfficialWorkflowPhaseItem | OfficialWorkflowAgentItem;
+
+export type OfficialWorkflowCounts = {
+  done: number;
+  running: number;
+  stalled: number;
+  error: number;
+  pending: number;
+  total: number;
+};
+
+export type OfficialWorkflowPhaseGroup = {
+  index: number;
+  title: string;
+  agents: OfficialWorkflowAgentItem[];
+  counts: OfficialWorkflowCounts;
+  status: OfficialWorkflowPhaseStatus;
+};
+
+export type OfficialWorkflowGroupedProgress = {
+  counts: OfficialWorkflowCounts;
+  phases: OfficialWorkflowPhaseGroup[];
+  totalTokens: number;
+};
+
+export const OFFICIAL_WORKFLOW_UNPHASED_INDEX = Number.MAX_SAFE_INTEGER;
+export const OFFICIAL_WORKFLOW_STALL_MS = 90_000;
+
 export type OfficialBackgroundTask = {
   completedAt?: number;
   description: string;
@@ -35,13 +88,7 @@ export type OfficialBackgroundTask = {
     toolUses: number;
     totalTokens: number;
   };
-  workflowProgress?: Array<{
-    index: number;
-    label: string;
-    state: "done" | "error" | "pending" | "running" | "start";
-    title?: string;
-    type: "agent" | "workflow_phase";
-  }>;
+  workflowProgress?: OfficialWorkflowProgressItem[];
 };
 
 const taskNotificationPattern = /<task-notification>([\s\S]*?)<\/task-notification>/g;
@@ -64,10 +111,12 @@ const bashMovedToBackgroundPattern = new RegExp(
 );
 const officialTaskOutputFileIdPattern = /^[a-z0-9][a-z0-9_-]*$/;
 const taskDescriptionPattern =
-  /^(Agent|Workflow|Background command|Monitor|Remote task) "(.+?)" (?:completed|failed|was|stopped|stream|script|appears)/;
+  /^(Agent|Workflow|Dynamic workflow|Background workflow|Background command|Monitor|Remote task) "(.+?)" (?:completed|failed|was|stopped|stream|script|appears)/;
 const taskTypeFromNotification: Record<string, string> = {
   Agent: "local_agent",
   Workflow: "local_workflow",
+  "Dynamic workflow": "local_workflow",
+  "Background workflow": "local_workflow",
   "Background command": "local_bash",
   Monitor: "local_bash",
   "Remote task": "remote_agent",
@@ -133,27 +182,46 @@ export function parseOfficialTasks(messages: ChatMessage[]): OfficialBackgroundT
         const startedOutput = stringValue(raw.output_file) ?? stringValue(raw.outputFile);
         if (startedOutput && isOfficialTaskOutputFile(startedOutput, taskId)) task.outputFile = startedOutput;
         break;
-      case "task_progress":
+      case "task_progress": {
         if (task.startedAt === undefined) task.startedAt = timestamp;
         if (task.description === task.taskId) task.description = stringValue(raw.description) ?? task.description;
         task.usage = normalizeTaskUsage(raw.usage) ?? task.usage;
         task.lastToolName = stringValue(raw.last_tool_name) ?? stringValue(raw.lastToolName) ?? task.lastToolName;
         task.summary = stringValue(raw.summary) ?? task.summary;
-        task.workflowProgress =
-          normalizeWorkflowProgress(raw.workflow_progress) ?? normalizeWorkflowProgress(raw.workflowProgress) ?? task.workflowProgress;
+        const nextProgress = normalizeOfficialWorkflowProgress(raw.workflow_progress ?? raw.workflowProgress);
+        if (nextProgress) {
+          task.workflowProgress = mergeOfficialWorkflowProgress(task.workflowProgress, nextProgress, timestamp ?? Date.now());
+        }
         break;
-      case "task_notification":
+      }
+      case "task_notification": {
         task.status = normalizeTaskStatus(raw.status);
         if (task.completedAt === undefined) task.completedAt = timestamp;
         task.summary = stringValue(raw.summary) ?? task.summary;
+        if (task.summary) {
+          const descriptionMatch = task.summary.match(taskDescriptionPattern);
+          if (descriptionMatch) {
+            if (task.description === task.taskId) task.description = descriptionMatch[2];
+            task.taskType ??= taskTypeFromNotification[descriptionMatch[1]];
+          }
+        }
         task.usage = normalizeTaskUsage(raw.usage) ?? task.usage;
         const notifiedOutput = stringValue(raw.output_file) ?? stringValue(raw.outputFile);
         if (notifiedOutput && isOfficialTaskOutputFile(notifiedOutput, taskId)) task.outputFile = notifiedOutput;
         break;
+      }
     }
   }
 
   enrichOfficialBashTasks(tasks, messages);
+  for (const task of tasks.values()) {
+    if (task.taskType === undefined && task.workflowProgress?.length) {
+      task.taskType = "local_workflow";
+    }
+    if (task.status !== "running" && task.workflowProgress?.length) {
+      task.workflowProgress = settleOfficialWorkflowProgress(task.workflowProgress, task.status);
+    }
+  }
   return Array.from(tasks.values());
 }
 
@@ -378,9 +446,8 @@ export function isOfficialTaskEvent(raw: Record<string, unknown>) {
 const officialExpandableTaskTypes = new Set(["local_bash", "monitor_mcp"]);
 
 /** Official RC `O=!T&&(E||D)`: expand when not subagent-open, and bash/monitor or summary≠description. */
-export function officialTaskRowCanExpand(task: Pick<OfficialBackgroundTask, "description" | "result" | "summary" | "taskType" | "workflowProgress">) {
+export function officialTaskRowCanExpand(task: Pick<OfficialBackgroundTask, "description" | "result" | "summary" | "taskType">) {
   if (officialExpandableTaskTypes.has(task.taskType ?? "")) return true;
-  if (task.workflowProgress && task.workflowProgress.length > 0) return true;
   if (task.result) return true;
   return Boolean(task.summary && task.summary !== task.description);
 }
@@ -523,22 +590,314 @@ function normalizeTaskUsage(value: unknown): OfficialBackgroundTask["usage"] | u
   return { durationMs, toolUses, totalTokens };
 }
 
-function normalizeWorkflowProgress(value: unknown): OfficialBackgroundTask["workflowProgress"] | undefined {
+function isWorkflowAgentWireState(value: unknown): value is OfficialWorkflowAgentWireState {
+  return (
+    value === "done"
+    || value === "error"
+    || value === "pending"
+    || value === "progress"
+    || value === "running"
+    || value === "start"
+  );
+}
+
+export function normalizeOfficialWorkflowProgress(value: unknown): OfficialWorkflowProgressItem[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.map((item, index) => {
-    const raw = asRecord(item);
-    const type = raw.type === "workflow_phase" ? "workflow_phase" : "agent";
-    return {
-      index: numberValue(raw.index) || index,
+  const items: OfficialWorkflowProgressItem[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (raw.type === "workflow_phase") {
+      const resolvedIndex = optionalNumber(raw.index) ?? items.length;
+      items.push({
+        type: "workflow_phase",
+        index: resolvedIndex,
+        title: stringValue(raw.title) ?? stringValue(raw.label) ?? `Phase ${resolvedIndex + 1}`,
+      });
+      continue;
+    }
+    if (raw.type !== "workflow_agent" && raw.type !== "agent") continue;
+    const resolvedIndex = optionalNumber(raw.index) ?? items.length;
+    const agent: OfficialWorkflowAgentItem = {
+      type: "workflow_agent",
+      index: resolvedIndex,
       label: stringValue(raw.label) ?? stringValue(raw.title) ?? "",
-      state:
-        raw.state === "done" || raw.state === "error" || raw.state === "pending" || raw.state === "running" || raw.state === "start"
-          ? raw.state
-          : "pending",
-      title: stringValue(raw.title),
-      type,
+      state: isWorkflowAgentWireState(raw.state) ? raw.state : "pending",
+    };
+    const phaseIndex = optionalNumber(raw.phaseIndex ?? raw.phase_index);
+    if (phaseIndex !== undefined) agent.phaseIndex = phaseIndex;
+    const phaseTitle = stringValue(raw.phaseTitle ?? raw.phase_title);
+    if (phaseTitle !== undefined) agent.phaseTitle = phaseTitle;
+    const model = stringValue(raw.model);
+    if (model !== undefined) agent.model = model;
+    const tokens = optionalNumber(raw.tokens);
+    if (tokens !== undefined) agent.tokens = Math.max(0, tokens);
+    const durationMs = optionalNumber(raw.durationMs ?? raw.duration_ms);
+    if (durationMs !== undefined) agent.durationMs = Math.max(0, durationMs);
+    const startedAt = optionalNumber(raw.startedAt ?? raw.started_at);
+    if (startedAt !== undefined) agent.startedAt = startedAt;
+    const lastProgressAt = optionalNumber(raw.lastProgressAt ?? raw.last_progress_at);
+    if (lastProgressAt !== undefined) agent.lastProgressAt = lastProgressAt;
+    const error = stringValue(raw.error);
+    if (error !== undefined) agent.error = error;
+    items.push(agent);
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+/** Official c62da1b56 `Q`/`gt` — settle in-flight workflow agents once the workflow stops running. */
+export function settleOfficialWorkflowProgress(
+  progress: OfficialWorkflowProgressItem[],
+  status: OfficialTaskStatus,
+): OfficialWorkflowProgressItem[] {
+  if (status === "running") return progress;
+  let changed = false;
+  const fallbackError =
+    status === "stopped" ? "Stopped before completion" : "Workflow ended before completion";
+  const settled = progress.map((item): OfficialWorkflowProgressItem => {
+    if (item.type !== "workflow_agent") return item;
+    const inFlight =
+      item.state === "progress"
+      || item.state === "running"
+      || (item.state === "start" && (item.startedAt !== undefined || (item.tokens ?? 0) > 0));
+    if (!inFlight) return item;
+    changed = true;
+    return {
+      ...item,
+      state: "error",
+      error: item.error ?? fallbackError,
     };
   });
+  return changed ? settled : progress;
+}
+
+/** Official c62da1b56 `Ze` — incremental merge preserving `startedAt` and deduping by `${type}:${index}`. */
+export function mergeOfficialWorkflowProgress(
+  prev: OfficialWorkflowProgressItem[] | undefined,
+  next: OfficialWorkflowProgressItem[],
+  nowMs: number = Date.now(),
+): OfficialWorkflowProgressItem[] {
+  const stamp = (
+    item: OfficialWorkflowProgressItem,
+    previous?: OfficialWorkflowProgressItem,
+  ): OfficialWorkflowProgressItem => {
+    if (
+      item.type !== "workflow_agent"
+      || item.startedAt !== undefined
+      || item.state === "start"
+      || item.state === "pending"
+    ) {
+      return item;
+    }
+    const prevStartedAt = previous?.type === "workflow_agent" ? previous.startedAt : undefined;
+    return { ...item, startedAt: prevStartedAt ?? nowMs };
+  };
+
+  const merged = new Map<string, OfficialWorkflowProgressItem>();
+  if (prev?.length) {
+    for (const item of prev) {
+      merged.set(`${item.type}:${item.index}`, item);
+    }
+  }
+  for (const item of next) {
+    const key = `${item.type}:${item.index}`;
+    merged.set(key, stamp(item, merged.get(key)));
+  }
+  return Array.from(merged.values());
+}
+
+/** Official c62da1b56 `fe` — effective agent state with optional stall detection. */
+export function effectiveWorkflowAgentState(
+  agent: OfficialWorkflowAgentItem,
+  options?: { now?: number; stallMs?: number },
+): OfficialWorkflowAgentEffectiveState {
+  if (agent.state === "done") return "done";
+  if (agent.state === "error") return "error";
+  const isActive =
+    agent.state === "progress"
+    || agent.state === "running"
+    || (agent.state === "start" && agent.startedAt !== undefined);
+  if (isActive) {
+    const now = options?.now;
+    const stallMs = options?.stallMs ?? OFFICIAL_WORKFLOW_STALL_MS;
+    return now !== undefined && agent.lastProgressAt !== undefined && now - agent.lastProgressAt > stallMs
+      ? "stalled"
+      : "running";
+  }
+  return "pending";
+}
+
+function emptyWorkflowCounts(): OfficialWorkflowCounts {
+  return { done: 0, running: 0, stalled: 0, error: 0, pending: 0, total: 0 };
+}
+
+function accumulateWorkflowCount(
+  counts: OfficialWorkflowCounts,
+  agent: OfficialWorkflowAgentItem,
+  now?: number,
+  stallMs?: number,
+) {
+  counts.total += 1;
+  const eff = effectiveWorkflowAgentState(agent, { now, stallMs });
+  if (eff === "stalled") {
+    counts.running += 1;
+    counts.stalled += 1;
+  } else {
+    counts[eff] += 1;
+  }
+}
+
+function computeWorkflowPhaseStatus(counts: OfficialWorkflowCounts, settled: boolean): OfficialWorkflowPhaseStatus {
+  if (counts.error > 0) return "error";
+  if (counts.running > 0) return settled ? "done" : "running";
+  if (counts.total === 0 || counts.pending === counts.total) return settled ? "notRun" : "pending";
+  if (counts.done === counts.total || settled) return "done";
+  return "running";
+}
+
+/** Official c62da1b56 `ge` — group flat workflow progress items into sorted phases with counts & status. */
+export function groupOfficialWorkflowProgress(
+  progress: OfficialWorkflowProgressItem[] | undefined,
+  options?: { now?: number; stallMs?: number; settled?: boolean },
+): OfficialWorkflowGroupedProgress | undefined {
+  if (!progress?.length) return undefined;
+  const now = options?.now;
+  const stallMs = options?.stallMs ?? OFFICIAL_WORKFLOW_STALL_MS;
+  const settled = options?.settled ?? false;
+  const phases: OfficialWorkflowPhaseGroup[] = [];
+  const byIndex = new Map<number, OfficialWorkflowPhaseGroup>();
+  const titleSourceByIndex = new Map<number, "explicit" | "agent" | "placeholder">();
+
+  const ensurePhase = (
+    index: number,
+    title?: string,
+    explicit = false,
+  ): OfficialWorkflowPhaseGroup => {
+    let group = byIndex.get(index);
+    if (!group) {
+      group = {
+        index,
+        title: title ?? `Phase ${index + 1}`,
+        agents: [],
+        counts: emptyWorkflowCounts(),
+        status: "pending",
+      };
+      byIndex.set(index, group);
+      titleSourceByIndex.set(index, explicit && title ? "explicit" : title ? "agent" : "placeholder");
+      phases.push(group);
+    } else if (title) {
+      const currentSource = titleSourceByIndex.get(index) ?? "placeholder";
+      if (explicit) {
+        group.title = title;
+        titleSourceByIndex.set(index, "explicit");
+      } else if (currentSource === "placeholder") {
+        group.title = title;
+        titleSourceByIndex.set(index, "agent");
+      }
+    }
+    return group;
+  };
+
+  const totalCounts = emptyWorkflowCounts();
+  let totalTokens = 0;
+
+  for (const item of progress) {
+    if (item.type === "workflow_phase") {
+      ensurePhase(item.index, item.title, true);
+      continue;
+    }
+    const group =
+      item.phaseIndex === undefined
+        ? ensurePhase(OFFICIAL_WORKFLOW_UNPHASED_INDEX, undefined)
+        : ensurePhase(item.phaseIndex, item.phaseTitle);
+    group.agents.push(item);
+    accumulateWorkflowCount(group.counts, item, now, stallMs);
+    accumulateWorkflowCount(totalCounts, item, now, stallMs);
+    if (item.tokens) {
+      totalTokens += item.tokens;
+    }
+  }
+
+  const unphased = byIndex.get(OFFICIAL_WORKFLOW_UNPHASED_INDEX);
+  if (unphased) {
+    unphased.title = phases.length > 1 ? "Other agents" : "Agents";
+  }
+
+  for (const phase of phases) {
+    phase.status = computeWorkflowPhaseStatus(phase.counts, settled);
+  }
+
+  phases.sort((a, b) => a.index - b.index);
+  return { counts: totalCounts, phases, totalTokens };
+}
+
+const workflowSummaryPrefixPattern =
+  /^(?:(?:Dynamic|Background) w|W)orkflow ".+?" (?:completed|failed|stopped|was killed)(?::\s*(.+))?\.?\s*$/s;
+
+function capitalizeFirst(value: string): string {
+  return value.length > 0 ? value[0].toUpperCase() + value.slice(1) : value;
+}
+
+/** Official c62da1b56 `ye` — strip workflow boilerplate prefix from summary. */
+export function cleanWorkflowSummary(summary?: string, description?: string): string | undefined {
+  if (!summary || summary === description) return undefined;
+  const match = summary.match(workflowSummaryPrefixPattern);
+  if (match) {
+    const rest = match[1]?.trim();
+    return rest ? capitalizeFirst(rest) : undefined;
+  }
+  return capitalizeFirst(summary);
+}
+
+export function formatCompactWorkflowTokens(tokens: number): string {
+  const value = Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : 0;
+  if (value < 1000) return String(value);
+  const thousands = Math.round(value / 100) / 10;
+  if (thousands < 1000) return `${thousands.toFixed(1).replace(/\.0$/, "")}k`;
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+const workflowModelCtxPattern = /-1m\b|\[1m\]/i;
+const workflowModelModernPattern =
+  /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d.])(-fast)?(?:-(\d{8}|latest))?/i;
+const workflowModelLegacyPattern =
+  /^claude-(\d{1,2})(?:-(\d{1,2}))?-(opus|sonnet|haiku)(?:-(\d{8}|latest))?$/i;
+
+/** Official shared-0 `km`/`nh` — compact human-readable Claude model label. */
+export function formatOfficialWorkflowModel(model?: string): string | null {
+  if (!model) return null;
+  const trimmed = model.trim();
+  if (!trimmed) return null;
+  const ctx = workflowModelCtxPattern.test(trimmed) ? "1M" : undefined;
+  const cleaned = trimmed.replace(workflowModelCtxPattern, "");
+
+  const modern = cleaned.match(workflowModelModernPattern);
+  if (modern) {
+    const [, family, major, minor, fast] = modern;
+    const base = `${family.charAt(0).toUpperCase() + family.slice(1).toLowerCase()} ${minor && minor !== "0" ? `${major}.${minor}` : major}`;
+    const suffix = fast ? "Fast" : undefined;
+    return [base, suffix, ctx].filter(Boolean).join(" ");
+  }
+
+  const legacy = cleaned.match(workflowModelLegacyPattern);
+  if (legacy) {
+    const [, major, minor, family] = legacy;
+    const base = `${minor && minor !== "0" ? `${major}.${minor}` : major} ${family.charAt(0).toUpperCase() + family.slice(1).toLowerCase()}`;
+    return [base, ctx].filter(Boolean).join(" ");
+  }
+
+  return trimmed;
+}
+
+/** Official cd5a31703 `g1` — compact duration supporting hours, minutes, and seconds. */
+export function formatOfficialWorkflowDuration(durationMs: number): string {
+  const totalSeconds = Number.isFinite(durationMs) ? Math.max(0, Math.round(durationMs / 1000)) : 0;
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
 }
 
 function timestampFromRaw(raw: Record<string, unknown>) {
@@ -598,6 +957,10 @@ function stringValue(value: unknown): string | undefined {
 
 function numberValue(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

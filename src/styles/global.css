@@ -1109,3 +1109,150 @@ html.dframe-session-dragging * {
 .shrink-1 {
   flex-shrink: 1;
 }
+
+/*
+ * Official 2.31226.1 Tasks side-pane workflow card (`cd5a31703` I0e/j0e/k0e/A0e/p1/w0e +
+ * `cccc2cf0a` QC/ew + `c6a992d55-C0zTICcS.css`) utilities and `.epitaxy-agent-cell` matrix
+ * absent from `public/assets/v1/*.css`.
+ */
+:root,
+:host {
+  --radius-xs: 0.125rem;
+}
+.rounded-xs {
+  border-radius: var(--radius-xs, 0.125rem);
+}
+.gap-y-0\.75 {
+  row-gap: calc(var(--spacing) * 0.75);
+}
+.pt-\[7px\] {
+  padding-top: 7px;
+}
+.pr-0\.75 {
+  padding-right: calc(var(--spacing) * 0.75);
+}
+.pr-\[calc\(16px\+var\(--cds-gap-xs\)\)\] {
+  padding-right: calc(16px + var(--cds-gap-xs));
+}
+.scroll-py-2\.5 {
+  scroll-padding-block: calc(var(--spacing) * 2.5);
+}
+.\@container\/agents {
+  container: agents / inline-size;
+}
+.grid-cols-\[calc\(0\.75rem\*var\(--cds-rem-scale\,1\)\)_minmax\(auto\,1fr\)_minmax\(0\,max-content\)_minmax\(2\.5625rem\,max-content\)_minmax\(3\.5rem\,max-content\)\] {
+  grid-template-columns: calc(0.75rem * var(--cds-rem-scale, 1)) minmax(auto, 1fr) minmax(0, max-content) minmax(2.5625rem, max-content) minmax(3.5rem, max-content);
+}
+@container agents not (width >= 19.875rem) {
+  .\@max-\[19\.875rem\]\/agents\:col-span-2 {
+    grid-column: span 2 / span 2;
+  }
+  .\@max-\[19\.875rem\]\/agents\:hidden {
+    display: none;
+  }
+  .\@max-\[19\.875rem\]\/agents\:grid-cols-\[calc\(0\.75rem\*var\(--cds-rem-scale\,1\)\)_minmax\(auto\,1fr\)_minmax\(0\,max-content\)_minmax\(3\.5rem\,max-content\)\] {
+    grid-template-columns: calc(0.75rem * var(--cds-rem-scale, 1)) minmax(auto, 1fr) minmax(0, max-content) minmax(3.5rem, max-content);
+  }
+}
+@container agents not (width >= 16.8125rem) {
+  .\@max-\[16\.8125rem\]\/agents\:sr-only {
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    position: absolute;
+    overflow: hidden;
+  }
+  .\@max-\[16\.8125rem\]\/agents\:hidden {
+    display: none;
+  }
+  .\@max-\[16\.8125rem\]\/agents\:grid-cols-\[calc\(0\.75rem\*var\(--cds-rem-scale\,1\)\)_minmax\(0\,1fr\)_minmax\(3\.5rem\,max-content\)\] {
+    grid-template-columns: calc(0.75rem * var(--cds-rem-scale, 1)) minmax(0, 1fr) minmax(3.5rem, max-content);
+  }
+}
+.epitaxy-agent-cell {
+  background-color: transparent;
+  border: 1px solid transparent;
+  transition: background-color 0.16s, border-color 0.16s, opacity 0.16s, filter 0.16s;
+}
+.epitaxy-agent-cell:hover {
+  filter: brightness(0.9);
+}
+[data-mode="dark"] .epitaxy-agent-cell:hover {
+  filter: brightness(1.1);
+}
+.epitaxy-agent-cell--done {
+  background-color: var(--cds-alpha-3);
+}
+.epitaxy-agent-cell--running {
+  background-color: var(--cds-fill-accent);
+  animation: epitaxy-agent-pulse var(--epitaxy-pulse-dur, 2.8s) ease-in-out var(--epitaxy-pulse-delay, 0s) infinite;
+}
+.epitaxy-agent-cell--stalled {
+  background-color: var(--cds-fill-warning);
+}
+.epitaxy-agent-cell--error {
+  background-color: var(--cds-fill-danger);
+}
+.epitaxy-agent-cell--pending {
+  border-color: var(--cds-alpha-3);
+}
+.epitaxy-agent-cell--ghost {
+  border-color: var(--cds-alpha-3);
+  animation: 2.2s ease-in-out infinite epitaxy-agent-ghost-pulse;
+}
+@keyframes epitaxy-agent-pulse {
+  0%, to {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+@keyframes epitaxy-agent-ghost-pulse {
+  0%, to {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .epitaxy-agent-cell {
+    transition: none;
+  }
+  .epitaxy-agent-cell--running {
+    animation: none;
+  }
+  .epitaxy-agent-cell--ghost {
+    opacity: 0.45;
+    animation: none;
+  }
+}
+
+/*
+ * Official 2.31226.1 EpitaxyMermaidFence + Expand Lightbox utilities absent from
+ * public/assets/v1/*.css.
+ */
+.top-1\.25 {
+  top: calc(var(--spacing) * 1.25);
+}
+.order-first {
+  order: -9999;
+}
+.pb-0\.75 {
+  padding-bottom: calc(var(--spacing) * 0.75);
+}
+.rounded-\[var\(--msg-block-radius\,0\.5rem\)\] {
+  border-radius: var(--msg-block-radius, 0.5rem);
+}
+.\[contain\:paint\] {
+  contain: paint;
+}
+.max-h-\[82vh\] {
+  max-height: 82vh;
+}
+

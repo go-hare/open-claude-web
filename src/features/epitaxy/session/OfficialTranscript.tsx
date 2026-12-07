@@ -5,6 +5,7 @@
 import {
   Fragment,
   cloneElement,
+  createContext,
   forwardRef,
   memo,
   useCallback,
@@ -43,7 +44,6 @@ import {
 } from "../../settings/accountSettingsApi";
 import { useErrorsOptional } from "../../settings/errorsToast";
 import { applyCoworkRateLimitToStore } from "../../cowork/session/rateLimit/coworkRateLimitStore";
-import { isOfficialMermaidMarkdownLanguage, OfficialMermaidDiagramCard } from "../OfficialMermaidDiagramCard";
 import { OfficialSearchTree, officialSearchTreeLanguage } from "../OfficialSearchTree";
 import {
   officialChapterDomId,
@@ -343,6 +343,7 @@ type TranscriptProps = {
 };
 
 const emptyCodeUserChaptersByAfterId = new Map<string, OfficialCodeUserChapter[]>();
+const WorkflowTasksByToolUseIdContext = createContext<ReadonlyMap<string, OfficialBackgroundTask> | null>(null);
 
 /** Official shared-2 `AU` / `WI`: s→sm, m→undefined (base), l→lg. */
 function officialCdsTextSize(size: EditorSize): "sm" | "lg" | undefined {
@@ -430,6 +431,16 @@ const Transcript = memo(forwardRef<OfficialTranscriptHandle, TranscriptProps>(fu
   const userChapters = useOfficialSessionUserChapters(sessionId);
   const rows = useMemo(() => buildTranscriptRows(entries), [entries]);
   const userChaptersByAfterId = useMemo(() => groupCodeUserChaptersByAfterId(userChapters), [userChapters]);
+  const workflowTasksByToolUseId = useMemo(() => {
+    let byToolUseId: Map<string, OfficialBackgroundTask> | null = null;
+    for (const task of tasks) {
+      if ((task.taskType === "local_workflow" || Boolean(task.workflowProgress?.length)) && task.toolUseId) {
+        if (!byToolUseId) byToolUseId = new Map();
+        byToolUseId.set(task.toolUseId, task);
+      }
+    }
+    return byToolUseId;
+  }, [tasks]);
   const lastEntryIdx = entries.length - 1;
 
   // Official cd5a Gat: wse({items, getKey:t9, estimate, overscan Q7=600,
@@ -508,6 +519,7 @@ const Transcript = memo(forwardRef<OfficialTranscriptHandle, TranscriptProps>(fu
   // Official Gat DOM: scroller (HD) > sizer[data-rocksteady-sizer] > rows
   // spacerTop + flow-root data-rs-index rows + spacerBottom. No translateY window.
   return (
+    <WorkflowTasksByToolUseIdContext.Provider value={workflowTasksByToolUseId}>
     <OfficialTurnLiveProvider entries={entries} isResponding={isResponding} sessionId={sessionId}>
     <div
       {...OFFICIAL_PERF_REGION_TRANSCRIPT}
@@ -609,6 +621,7 @@ const Transcript = memo(forwardRef<OfficialTranscriptHandle, TranscriptProps>(fu
       </div>
     </div>
     </OfficialTurnLiveProvider>
+    </WorkflowTasksByToolUseIdContext.Provider>
   );
 }));
 
@@ -2212,7 +2225,9 @@ function OfficialStandaloneArtifactSurface({ tool }: { tool: TranscriptToolUse }
 
 function OfficialStandaloneWorkflowSurface({ tool }: { tool: TranscriptToolUse }) {
   const actions = useContext(EpitaxyTranscriptActionContext);
-  return <OfficialWorkflowSurfaceCard onOpenTasks={actions?.openTasks} tool={tool} />;
+  const workflowTasksByToolUseId = useContext(WorkflowTasksByToolUseIdContext);
+  const task = workflowTasksByToolUseId?.get(tool.id);
+  return <OfficialWorkflowSurfaceCard onOpenTasks={actions?.openTasks} task={task} tool={tool} />;
 }
 
 /**
