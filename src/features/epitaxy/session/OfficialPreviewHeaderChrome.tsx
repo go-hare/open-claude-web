@@ -1,7 +1,7 @@
 /**
  * Official cf580 Preview header: Globe `jr`, address `ta`, trailing `Ko` + overflow `Q`.
  */
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { OfficialButton, OfficialDropdownButton, type OfficialDropdownItem } from "../OfficialEpitaxyComponents";
 import { PREVIEW_EMPTY_MESSAGES } from "../officialCodeChromeMessages";
 import { useI18nText } from "../../../i18n/footerMenuMessages";
@@ -12,8 +12,70 @@ const VIEWPORT_PRESETS: OfficialPreviewViewport[] = [
   { width: 768, height: 1024 },
 ];
 
-export function OfficialPreviewGlobeMenu({ chrome }: { chrome: Record<string, string> }) {
+const openPreviewHeaderMenus = new Set<string | symbol>();
+const previewHeaderMenuListeners = new Set<() => void>();
+
+export function getPreviewHeaderMenuOpen(): boolean {
+  return openPreviewHeaderMenus.size > 0;
+}
+
+export function setPreviewHeaderMenuOpen(menuId: string | symbol, open: boolean): void {
+  const had = openPreviewHeaderMenus.has(menuId);
+  if (open === had) return;
+  const wasOpen = openPreviewHeaderMenus.size > 0;
+  if (open) openPreviewHeaderMenus.add(menuId);
+  else openPreviewHeaderMenus.delete(menuId);
+  const isOpen = openPreviewHeaderMenus.size > 0;
+  if (wasOpen !== isOpen) {
+    previewHeaderMenuListeners.forEach((listener) => listener());
+  }
+}
+
+export function subscribePreviewHeaderMenuOpen(listener: () => void): () => void {
+  previewHeaderMenuListeners.add(listener);
+  return () => {
+    previewHeaderMenuListeners.delete(listener);
+  };
+}
+
+export function usePreviewHeaderMenuOpen(): boolean {
+  return useSyncExternalStore(
+    subscribePreviewHeaderMenuOpen,
+    getPreviewHeaderMenuOpen,
+    () => false,
+  );
+}
+
+function useTrackPreviewHeaderMenu(onHeaderMenuOpenChange?: (open: boolean) => void) {
+  const menuIdRef = useRef<symbol | null>(null);
+  if (menuIdRef.current === null) {
+    menuIdRef.current = Symbol("preview-header-menu");
+  }
+  const onChangeRef = useRef(onHeaderMenuOpenChange);
+  onChangeRef.current = onHeaderMenuOpenChange;
+
+  useEffect(() => {
+    const id = menuIdRef.current!;
+    return () => {
+      setPreviewHeaderMenuOpen(id, false);
+    };
+  }, []);
+
+  return useCallback((open: boolean) => {
+    setPreviewHeaderMenuOpen(menuIdRef.current!, open);
+    onChangeRef.current?.(open);
+  }, []);
+}
+
+export function OfficialPreviewGlobeMenu({
+  chrome,
+  onHeaderMenuOpenChange,
+}: {
+  chrome: Record<string, string>;
+  onHeaderMenuOpenChange?: (open: boolean) => void;
+}) {
   const live = useOfficialPreviewChrome();
+  const handleMenuOpenChange = useTrackPreviewHeaderMenu(onHeaderMenuOpenChange);
   const serverItems: OfficialDropdownItem[] =
     live.servers.length > 0
       ? live.servers.map((row) => ({
@@ -81,6 +143,7 @@ export function OfficialPreviewGlobeMenu({ chrome }: { chrome: Record<string, st
       header={chrome.servers}
       icon="Globe"
       items={serverItems}
+      onOpenChange={handleMenuOpenChange}
       preferFont
       revealChevron="never"
       side="bottom"
@@ -350,12 +413,15 @@ function officialPreviewOverflowSections(
 
 export function OfficialPreviewTrailingChrome({
   chrome,
+  onHeaderMenuOpenChange,
   paneSettings,
 }: {
   chrome: Record<string, string>;
+  onHeaderMenuOpenChange?: (open: boolean) => void;
   paneSettings: string;
 }) {
   const live = useOfficialPreviewChrome();
+  const handleMenuOpenChange = useTrackPreviewHeaderMenu(onHeaderMenuOpenChange);
   const extraSections = officialPreviewOverflowSections(chrome, live);
   // Official cf580 `Ko` tools: `ko` back/forward (null when `ze` html-preview), `Bo` Cursor, `Wo` ArrowOutSquare, `Go` ArrowClockwise.
   // Official `Q` ⋮ is `Xr split:!0` (`data-preview-settings-menu`), not inside the Ko five.
@@ -418,6 +484,7 @@ export function OfficialPreviewTrailingChrome({
           extraSections={extraSections}
           icon="DotsVertical"
           items={[]}
+          onOpenChange={handleMenuOpenChange}
           preferFont
           revealChevron="never"
           tooltip={paneSettings}

@@ -39,6 +39,7 @@ import {
   type OfficialPreviewLogLine,
 } from "./OfficialPreviewXrExtras";
 import { useOfficialChromeImport } from "./OfficialChromeImport";
+import { usePreviewHeaderMenuOpen } from "./OfficialPreviewHeaderChrome";
 import {
   readTranscriptLinksInPreview,
   writeTranscriptLinksInPreview,
@@ -86,6 +87,10 @@ type LaunchBridge = {
     name?: string,
   ) => Promise<{ serverId?: string; error?: string } | null | undefined>;
   getPreviewUrl?: (serverId?: string) => Promise<string | null | undefined>;
+  onPreviewUrlChanged?: (listener: (serverId: string, url: string) => void) => (() => void) | void;
+  previewUrlChanged?: (listener: (serverId: string, url: string) => void) => (() => void) | void;
+  onPreviewRevealRequested?: (listener: (serverId: string, url?: string) => void) => (() => void) | void;
+  previewRevealRequested?: (listener: (serverId: string, url?: string) => void) => (() => void) | void;
   getNavigationState?: (serverId: string) => Promise<{ canGoBack?: boolean; canGoForward?: boolean; url?: string | null } | null | undefined>;
   goBack?: (serverId: string) => Promise<boolean | null | undefined> | boolean;
   goForward?: (serverId: string) => Promise<boolean | null | undefined> | boolean;
@@ -170,9 +175,179 @@ type LaunchBridge = {
   ) => Promise<{ ok?: boolean; error?: string; reloaded?: boolean } | null | undefined>;
 };
 
-function launchBridge(): LaunchBridge | null {
+export function getOfficialLaunchBridge(): LaunchBridge | null {
+  if (typeof window === "undefined") return null;
   const web = (window as Window & { "claude.web"?: { Launch?: LaunchBridge } })["claude.web"];
   return web?.Launch ?? null;
+}
+
+const launchBridge = getOfficialLaunchBridge;
+
+export type PreviewHostSurfaceOverlayFlags = {
+  sketchMode: boolean;
+  allowedSitesOpen: boolean;
+  autoVerifyPrompt: boolean;
+  transcriptLinksOpen: boolean;
+  chromeImportOverlayOpen: boolean;
+  headerMenuOpen: boolean;
+};
+
+export function shouldHidePreviewHostSurface(flags: PreviewHostSurfaceOverlayFlags): boolean {
+  return (
+    flags.sketchMode ||
+    flags.allowedSitesOpen ||
+    flags.autoVerifyPrompt ||
+    flags.transcriptLinksOpen ||
+    flags.chromeImportOverlayOpen ||
+    flags.headerMenuOpen
+  );
+}
+
+export function isLivePreviewUrl(
+  url: unknown,
+  { allowFile = true }: { allowFile?: boolean } = {},
+): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === "about:blank") return false;
+  if (officialPreviewIsHttpUrl(trimmed)) return true;
+  if (!allowFile) return false;
+  try {
+    return new URL(trimmed).protocol === "file:";
+  } catch {
+    return false;
+  }
+}
+
+export function subscribePreviewUrlChanged(
+  launch: Pick<LaunchBridge, "onPreviewUrlChanged" | "previewUrlChanged"> | null | undefined,
+  liveServerId: string | null | undefined,
+  onUrlChanged: (url: string) => void,
+): () => void {
+  if (!liveServerId || !launch) return () => undefined;
+  let active = true;
+  const listener = (serverId: string, url: string) => {
+    if (!active) return;
+    if (serverId !== liveServerId) return;
+    if (!isLivePreviewUrl(url)) return;
+    onUrlChanged(url.trim());
+  };
+  const unsubscribe =
+    typeof launch.onPreviewUrlChanged === "function"
+      ? launch.onPreviewUrlChanged(listener)
+      : typeof launch.previewUrlChanged === "function"
+        ? launch.previewUrlChanged(listener)
+        : undefined;
+  return () => {
+    active = false;
+    if (typeof unsubscribe === "function") unsubscribe();
+  };
+}
+
+export function subscribePreviewRevealRequested(
+  launch: Pick<LaunchBridge, "onPreviewRevealRequested" | "previewRevealRequested"> | null | undefined,
+  onReveal: (serverId: string, url?: string) => void,
+): () => void {
+  if (!launch) return () => undefined;
+  let active = true;
+  const listener = (serverId: string, url?: string) => {
+    if (!active) return;
+    const id = typeof serverId === "string" ? serverId.trim() : "";
+    if (!id) return;
+    if (url !== undefined) {
+      if (!isLivePreviewUrl(url, { allowFile: false })) return;
+      onReveal(id, url.trim());
+      return;
+    }
+    onReveal(id, undefined);
+  };
+  const unsubscribe =
+    typeof launch.onPreviewRevealRequested === "function"
+      ? launch.onPreviewRevealRequested(listener)
+      : typeof launch.previewRevealRequested === "function"
+        ? launch.previewRevealRequested(listener)
+        : undefined;
+  return () => {
+    active = false;
+    if (typeof unsubscribe === "function") unsubscribe();
+  };
+}
+
+export function createPreviewRevealController(options: {
+  getLaunch: () => Pick<LaunchBridge, "getPreviewUrl" | "getNavigationState" | "showPreview"> | null | undefined;
+  onApply: (state: RestoredPreviewServerState) => void;
+}) {
+  let alive = true;
+  let revealSeq = 0;
+
+  return {
+    handleReveal(serverId: string, url?: string): Promise<void> {
+      const seq = ++revealSeq;
+      const launch = options.getLaunch();
+      if (url) {
+        if (!alive || seq !== revealSeq) return Promise.resolve();
+        options.onApply({
+          serverId,
+          previewUrl: url,
+          pageUrl: url,
+          hostMode: typeof launch?.showPreview === "function",
+          probeDone: true,
+        });
+        return Promise.resolve();
+      }
+      return resolveBoundPreviewServer(launch, serverId).then((restored) => {
+        if (!alive || seq !== revealSeq || !restored) return;
+        options.onApply(restored);
+      });
+    },
+    dispose() {
+      alive = false;
+      revealSeq += 1;
+    },
+  };
+}
+
+export type RestoredPreviewServerState = {
+  serverId: string;
+  previewUrl: string;
+  pageUrl: string;
+  hostMode: boolean;
+  probeDone: true;
+};
+
+export async function resolveBoundPreviewServer(
+  launch: Pick<LaunchBridge, "getPreviewUrl" | "getNavigationState" | "showPreview"> | null | undefined,
+  serverId: string | null | undefined,
+): Promise<RestoredPreviewServerState | null> {
+  const id = typeof serverId === "string" ? serverId.trim() : "";
+  if (!id || !launch) return null;
+
+  let resolvedUrl: string | null = null;
+  if (typeof launch.getPreviewUrl === "function") {
+    try {
+      const candidate = await launch.getPreviewUrl(id);
+      if (isLivePreviewUrl(candidate)) resolvedUrl = candidate.trim();
+    } catch {
+      /* fall through to getNavigationState */
+    }
+  }
+  if (!resolvedUrl && typeof launch.getNavigationState === "function") {
+    try {
+      const navState = await launch.getNavigationState(id);
+      if (isLivePreviewUrl(navState?.url)) resolvedUrl = navState.url.trim();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!resolvedUrl) return null;
+
+  return {
+    serverId: id,
+    previewUrl: resolvedUrl,
+    pageUrl: resolvedUrl,
+    hostMode: typeof launch.showPreview === "function",
+    probeDone: true,
+  };
 }
 
 function basename(value?: string): string | undefined {
@@ -276,6 +451,14 @@ export function OfficialPreviewPane({
   const [liveServerId, setLiveServerId] = useState<string | null>(null);
   const hostSurfaceRef = useRef<HTMLDivElement | null>(null);
   const liveServerIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const probedBoundServerIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [hostMode, setHostMode] = useState(false);
   /** Official PreviewToolbar residual: colorScheme / viewport / selectionMode / sketchMode. */
   const [colorScheme, setColorScheme] = useState<OfficialPreviewColorScheme>("system");
@@ -314,6 +497,15 @@ export function OfficialPreviewPane({
     httpPage: chromeImportHttpPage,
   });
   const chromeImport = useOfficialChromeImport(chromeImportId, cwd, pageUrl || previewUrl || "");
+  const headerMenuOpen = usePreviewHeaderMenuOpen();
+  const hideHostSurface = shouldHidePreviewHostSurface({
+    sketchMode,
+    allowedSitesOpen,
+    autoVerifyPrompt,
+    transcriptLinksOpen,
+    chromeImportOverlayOpen: chromeImport.overlayOpen,
+    headerMenuOpen,
+  });
 
   const previewTargetRef = useRef(previewTarget);
   previewTargetRef.current = previewTarget;
@@ -333,9 +525,14 @@ export function OfficialPreviewPane({
   useEffect(() => {
     let alive = true;
     const cwd = session?.cwd || landingCwd || undefined;
+    const restoredServerId = sessionRef?.id
+      ? officialPeekPreviewServerId(sessionRef.id, sidePaneStore)
+        ?? (boundPreviewServerId?.startsWith("browse_") ? boundPreviewServerId : undefined)
+      : boundPreviewServerId;
+    probedBoundServerIdRef.current = restoredServerId ?? null;
     // Official RS sessionId is m?.id??null — draft still probes launch.json at landing cwd.
     // Remote session stays no-config here (JS remote preview). Local-or-null is TI/RS.
-    if (sessionRef?.type === "remote" || !cwd) {
+    if (sessionRef?.type === "remote" || (!cwd && !restoredServerId)) {
       setStartError({ kind: "no-config" });
       setProbeDone(true);
       setPreviewUrl(null);
@@ -362,36 +559,31 @@ export function OfficialPreviewPane({
     void (async () => {
       const launch = launchBridge();
       try {
-        // Residual: restored previewServerIdBySession[session] → try getPreviewUrl before start.
-        const restoredServerId = sessionRef?.id
-          ? officialPeekPreviewServerId(sessionRef.id, sidePaneStore)
-          : undefined;
+        // Residual: restored previewServerIdBySession[session] or bound browse_* serverId
+        // → try getPreviewUrl / getNavigationState even when activeServers is empty.
         if (restoredServerId) {
-          try {
-            const url = (await launch?.getPreviewUrl?.(restoredServerId)) ?? null;
-            if (!alive) return;
-            // Official Or: live chrome only with a running page. Crop 43 empty is
-            // Globe + Browse with Claude until Detect / a live URL.
-            if (typeof url === "string" && url.length > 0) {
-              liveServerIdRef.current = restoredServerId;
-              setLiveServerId(restoredServerId);
-              setPreviewUrl(url);
-              setHostMode(typeof launch?.showPreview === "function");
-              setStartError(null);
-              sidePaneStore.getState().bindPreviewServer(restoredServerId);
-              setProbeDone(true);
-              return;
-            }
-          } catch {
-            /* fall through to empty */
+          const restored = await resolveBoundPreviewServer(launch, restoredServerId);
+          if (!alive) return;
+          // Official Or: live chrome only with a running page. Crop 43 empty is
+          // Globe + Browse with Claude until Detect / a live URL.
+          if (restored) {
+            liveServerIdRef.current = restored.serverId;
+            setSelectedTarget(null);
+            setLiveServerId(restored.serverId);
+            setPreviewUrl(restored.previewUrl);
+            setPageUrl(restored.pageUrl);
+            setHostMode(restored.hostMode);
+            setStartError(null);
+            sidePaneStore.getState().bindPreviewServer(restored.serverId);
+            setProbeDone(restored.probeDone);
+            return;
           }
         }
         // Official Or/gr: do not auto startFromConfig on pane open.
-        // Official `tt` already bound a file URL — do not clobber it with empty.
+        // Official `tt` already bound a file URL — keep tt previewUrl and any live server attached via reveal.
         const ttPath = previewTargetRef.current?.path;
-        if (ttPath && isOfficialTtHtmlPreviewPath(ttPath)) {
-          /* keep tt previewUrl */
-        } else {
+        const holdingTtPath = Boolean(ttPath && isOfficialTtHtmlPreviewPath(ttPath));
+        if (!liveServerIdRef.current && !holdingTtPath) {
           setStartError({ kind: "no-config" });
         }
       } catch (err) {
@@ -430,11 +622,12 @@ export function OfficialPreviewPane({
   }, [landingCwd, session?.cwd, sessionRef?.id, sessionRef?.type, sidePaneStore]);
 
   // Official showPreview(serverId, bounds) residual — host WebContentsView over pane rect.
-  // When sketchMode is on, hide host view so annotate overlay (screenshot) can receive pointer events
-  // (official Mi residual hides preview while overlay is active).
+  // Hide host view whenever sketchMode or any Preview modal/overlay/menu is open so native
+  // Chromium child views do not occlude React dialogs or pointer targets.
+  const hasPreviewUrl = Boolean(previewUrl);
   useLayoutEffect(() => {
-    if (!liveServerId || !hostMode || selectedTarget || startError || sketchMode) {
-      if (liveServerId && sketchMode) {
+    if (!liveServerId || !hostMode || !hasPreviewUrl || selectedTarget || startError || hideHostSurface) {
+      if (liveServerId && hideHostSurface) {
         try {
           void launchBridge()?.hidePreview?.(liveServerId);
         } catch {
@@ -474,7 +667,7 @@ export function OfficialPreviewPane({
         /* ignore */
       }
     };
-  }, [liveServerId, hostMode, selectedTarget, startError, sketchMode]);
+  }, [liveServerId, hostMode, hasPreviewUrl, selectedTarget, startError, hideHostSurface]);
 
   // Official setPreviewColorScheme residual — light/dark emulate; system leaves page default.
   useEffect(() => {
@@ -645,14 +838,15 @@ export function OfficialPreviewPane({
   const refreshNav = useCallback(async (id: string) => {
     const launch = launchBridge();
     const state = await launch?.getNavigationState?.(id);
-    if (!state) return;
+    if (!state || !mountedRef.current || liveServerIdRef.current !== id) return;
     setNav({
       canGoBack: state.canGoBack === true,
       canGoForward: state.canGoForward === true,
     });
-    if (typeof state.url === "string" && state.url && state.url !== "about:blank") {
-      setPageUrl(state.url);
-      setPreviewUrl(state.url);
+    if (isLivePreviewUrl(state.url)) {
+      const nextUrl = state.url.trim();
+      setPageUrl(nextUrl);
+      setPreviewUrl(nextUrl);
     }
   }, []);
 
@@ -955,6 +1149,82 @@ export function OfficialPreviewPane({
     const timer = window.setInterval(() => void refreshNav(id), 1000);
     return () => window.clearInterval(timer);
   }, [liveServerId, refreshNav]);
+
+  useEffect(() => {
+    if (!liveServerId) return;
+    let alive = true;
+    const unsubscribe = subscribePreviewUrlChanged(launchBridge(), liveServerId, (url) => {
+      if (!alive || liveServerIdRef.current !== liveServerId) return;
+      setPageUrl(url);
+      setPreviewUrl(url);
+      void refreshNav(liveServerId);
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [liveServerId, refreshNav]);
+
+  useEffect(() => {
+    if (sessionRef?.type === "remote") return;
+    const controller = createPreviewRevealController({
+      getLaunch: launchBridge,
+      onApply: (resolved) => {
+        liveServerIdRef.current = resolved.serverId;
+        probedBoundServerIdRef.current = resolved.serverId;
+        setSelectedTarget(null);
+        setLiveServerId(resolved.serverId);
+        setPreviewUrl(resolved.previewUrl);
+        setPageUrl(resolved.pageUrl);
+        setHostMode(resolved.hostMode);
+        setStartError(null);
+        setProbeDone(resolved.probeDone);
+        sidePaneStore.getState().bindPreviewServer(resolved.serverId);
+        void refreshNav(resolved.serverId);
+      },
+    });
+    const unsubscribe = subscribePreviewRevealRequested(launchBridge(), (serverId, url) => {
+      void controller.handleReveal(serverId, url);
+    });
+    return () => {
+      controller.dispose();
+      unsubscribe();
+    };
+  }, [refreshNav, sessionRef?.type, sidePaneStore]);
+
+  useEffect(() => {
+    if (!boundPreviewServerId) {
+      probedBoundServerIdRef.current = null;
+      return;
+    }
+    if (!boundPreviewServerId.startsWith("browse_")) return;
+    if (
+      liveServerIdRef.current === boundPreviewServerId
+      || probedBoundServerIdRef.current === boundPreviewServerId
+    ) {
+      return;
+    }
+    if (sessionRef?.type === "remote") return;
+    probedBoundServerIdRef.current = boundPreviewServerId;
+    let alive = true;
+    const launch = launchBridge();
+    void resolveBoundPreviewServer(launch, boundPreviewServerId).then((restored) => {
+      if (!alive || !restored) return;
+      if (liveServerIdRef.current === restored.serverId) return;
+      liveServerIdRef.current = restored.serverId;
+      setSelectedTarget(null);
+      setLiveServerId(restored.serverId);
+      setPreviewUrl(restored.previewUrl);
+      setPageUrl(restored.pageUrl);
+      setHostMode(restored.hostMode);
+      setStartError(null);
+      setProbeDone(restored.probeDone);
+      void refreshNav(restored.serverId);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [boundPreviewServerId, refreshNav, sessionRef?.type]);
 
   useEffect(() => {
     if (!logsExpanded) {

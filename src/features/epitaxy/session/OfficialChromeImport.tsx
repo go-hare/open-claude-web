@@ -397,6 +397,7 @@ export function useOfficialChromeImport(previewId: string | null, cwd?: string, 
     ) : null,
     onMenuImport,
     onMenuUseImported,
+    overlayOpen: Boolean(previewId && open) || promptVisible,
     prompt: promptModel ? <OfficialChromeImportPrompt {...promptModel} /> : null,
   };
 }

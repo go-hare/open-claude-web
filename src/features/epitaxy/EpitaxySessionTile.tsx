@@ -33,7 +33,11 @@ import {
 import { useOfficialFramebufferMenuGate } from "./session/OfficialFramebufferPane";
 import { sessionHasOfficialRuns } from "./session/OfficialRunsPane";
 import { type OfficialFileViewTarget as OfficialFileViewTargetImported } from "./session/OfficialFilePane";
-import { type OfficialPreviewTarget as OfficialPreviewTargetImported } from "./session/OfficialPreviewPane";
+import {
+  getOfficialLaunchBridge,
+  subscribePreviewRevealRequested,
+  type OfficialPreviewTarget as OfficialPreviewTargetImported,
+} from "./session/OfficialPreviewPane";
 import {
   isOfficialHtmlPreviewServerId,
   isOfficialTtHtmlPreviewPath,
@@ -469,6 +473,20 @@ function EpitaxyChatPanel({
     sidePaneStore.getState().setSidePane(view);
   }, [sidePaneStore]);
   const hostedPopoutPane = hostedHydration?.pane ?? readEpitaxyPopoutPane();
+  useEffect(() => {
+    if (!isPanelActive || hostedPopoutPane || effectiveSessionRef?.type === "remote") return;
+    let alive = true;
+    const unsubscribe = subscribePreviewRevealRequested(getOfficialLaunchBridge(), (serverId) => {
+      if (!alive) return;
+      setPreviewTarget(null);
+      sidePaneStore.getState().bindPreviewServer(serverId);
+      sidePaneStore.getState().setSidePane("preview");
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [effectiveSessionRef?.type, hostedPopoutPane, isPanelActive, sidePaneStore]);
   useEffect(() => {
     if (!hostedPopoutPane) return;
     sidePaneStore.getState().setSidePane(hostedPopoutPane);
